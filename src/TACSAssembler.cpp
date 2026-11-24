@@ -999,7 +999,7 @@ void TACSAssembler::setAuxElements(TACSAuxElements *auxElems) {
 
   // Make sure the design variable buffers can hold the auxiliary element
   // design variables
-  updateAuxElementDesignVarBuffers();
+  resizeAuxDVBuffers();
 }
 
 /**
@@ -1012,7 +1012,7 @@ void TACSAssembler::setAuxElements(TACSAuxElements *auxElems) {
   auxiliary element design variables through elementSensData/elementSensIData
   must call this first, before it takes a pointer to those buffers.
 */
-void TACSAssembler::updateAuxElementDesignVarBuffers() {
+void TACSAssembler::resizeAuxDVBuffers() {
   if (!auxElements) {
     return;
   }
@@ -2664,7 +2664,7 @@ int TACSAssembler::initialize() {
   elementIData = new int[idataSize];
 
   // Allocate memory for the design variable data
-  updateAuxElementDesignVarBuffers();
+  resizeAuxDVBuffers();
   elementSensData = new TacsScalar[designVarsPerNode * maxElementDesignVars];
   elementSensIData = new int[maxElementDesignVars];
 
@@ -3266,7 +3266,7 @@ int TACSAssembler::getNumDesignVars() {
     return range[mpiRank];
   } else if (elementSensIData) {
     // Get the design variables from the elements on this process
-    updateAuxElementDesignVarBuffers();
+    resizeAuxDVBuffers();
     const int maxDVs = maxElementDesignVars;
     int *dvNums = elementSensIData;
 
@@ -3323,7 +3323,7 @@ int TACSAssembler::getNumDesignVars() {
 */
 void TACSAssembler::getDesignVars(TACSBVec *dvs) {
   // Get the design variables from the elements on this process
-  updateAuxElementDesignVarBuffers();
+  resizeAuxDVBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   int *dvNums = elementSensIData;
@@ -3400,7 +3400,7 @@ void TACSAssembler::setDesignVars(TACSBVec *dvs) {
 */
 void TACSAssembler::getDesignVarRange(TACSBVec *lb, TACSBVec *ub) {
   // Get the design variables from the elements on this process
-  updateAuxElementDesignVarBuffers();
+  resizeAuxDVBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   TacsScalar *ubVals = new TacsScalar[designVarsPerNode * maxDVs];
@@ -5176,7 +5176,7 @@ void TACSAssembler::addAdjointResProducts(TacsScalar scale, int numAdjoints,
                   NULL, NULL, NULL);
 
   // Get the design variables from the elements on this process
-  updateAuxElementDesignVarBuffers();
+  resizeAuxDVBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *fdvSens = elementSensData;
   int *dvNums = elementSensIData;
