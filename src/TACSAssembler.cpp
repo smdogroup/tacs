@@ -979,7 +979,6 @@ void TACSAssembler::setAuxElements(TACSAuxElements *auxElems) {
     auxElements->decref();
   }
   auxElements = auxElems;
-  bool maxDVsUpdated = false;
 
   // Check whether the auxiliary elements match
   if (auxElements) {
@@ -995,18 +994,46 @@ void TACSAssembler::setAuxElements(TACSAuxElements *auxElems) {
                  aux[k].elem->getNumVariables()) {
         fprintf(stderr, "[%d] Auxiliary element sizes do not match\n", mpiRank);
       }
-
-      // Update the maximum number of element design variables
-      int numDVs = aux[k].elem->getDesignVarNums(aux[k].num, 0, NULL);
-      if (numDVs > maxElementDesignVars) {
-        maxElementDesignVars = numDVs;
-        maxDVsUpdated = true;
-      }
     }
+  }
 
-    // If the buffers have already been allocated and the new max exceeds their
-    // current size, reallocate them so downstream code doesn't overflow.
-    if (maxDVsUpdated && elementSensData && elementSensIData) {
+  // Make sure the design variable buffers can hold the auxiliary element
+  // design variables
+  updateAuxElementDesignVarBuffers();
+}
+
+/**
+  Make sure the element design variable buffers are large enough for the
+  auxiliary elements.
+
+  Elements can be added to the auxiliary element object after it has been
+  attached with setAuxElements(), and an auxiliary element can have more
+  design variables than any regular element. Every function that reads the
+  auxiliary element design variables through elementSensData/elementSensIData
+  must call this first, before it takes a pointer to those buffers.
+*/
+void TACSAssembler::updateAuxElementDesignVarBuffers() {
+  if (!auxElements) {
+    return;
+  }
+
+  // Find the maximum number of design variables of any auxiliary element
+  TACSAuxElem *aux = NULL;
+  int naux = auxElements->getAuxElements(&aux);
+  int maxDVs = maxElementDesignVars;
+  for (int k = 0; k < naux; k++) {
+    int numDVs = aux[k].elem->getDesignVarNums(aux[k].num, 0, NULL);
+    if (numDVs > maxDVs) {
+      maxDVs = numDVs;
+    }
+  }
+
+  if (maxDVs > maxElementDesignVars) {
+    maxElementDesignVars = maxDVs;
+
+    // If the buffers have already been allocated, reallocate them at the new
+    // size. Otherwise initialize() allocates them using the updated maximum.
+    if (elementSensData && elementSensIData) {
       delete[] elementSensData;
       delete[] elementSensIData;
       elementSensData =
@@ -2637,6 +2664,7 @@ int TACSAssembler::initialize() {
   elementIData = new int[idataSize];
 
   // Allocate memory for the design variable data
+  updateAuxElementDesignVarBuffers();
   elementSensData = new TacsScalar[designVarsPerNode * maxElementDesignVars];
   elementSensIData = new int[maxElementDesignVars];
 
@@ -3238,6 +3266,7 @@ int TACSAssembler::getNumDesignVars() {
     return range[mpiRank];
   } else if (elementSensIData) {
     // Get the design variables from the elements on this process
+    updateAuxElementDesignVarBuffers();
     const int maxDVs = maxElementDesignVars;
     int *dvNums = elementSensIData;
 
@@ -3294,6 +3323,7 @@ int TACSAssembler::getNumDesignVars() {
 */
 void TACSAssembler::getDesignVars(TACSBVec *dvs) {
   // Get the design variables from the elements on this process
+  updateAuxElementDesignVarBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   int *dvNums = elementSensIData;
@@ -3370,6 +3400,7 @@ void TACSAssembler::setDesignVars(TACSBVec *dvs) {
 */
 void TACSAssembler::getDesignVarRange(TACSBVec *lb, TACSBVec *ub) {
   // Get the design variables from the elements on this process
+  updateAuxElementDesignVarBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   TacsScalar *ubVals = new TacsScalar[designVarsPerNode * maxDVs];
@@ -5145,6 +5176,7 @@ void TACSAssembler::addAdjointResProducts(TacsScalar scale, int numAdjoints,
                   NULL, NULL, NULL);
 
   // Get the design variables from the elements on this process
+  updateAuxElementDesignVarBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *fdvSens = elementSensData;
   int *dvNums = elementSensIData;

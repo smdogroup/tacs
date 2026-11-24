@@ -631,11 +631,21 @@ class StructProblem(BaseStructProblem):
 
         Parameters
         ----------
-        x : dict
+        x : dict or numpy.ndarray or tacs.TACS.Vec
             Dictionary of variables which may or may not contain the
-            design variable names this object needs
+            design variable names this object needs. A numpy array or
+            TACS Vec is taken to be the full TACS design variable vector.
         """
-        x = self._convertDesignDictToVec(x)
+        if isinstance(x, dict):
+            x = self._convertDesignDictToVec(x)
+        elif not isinstance(x, (np.ndarray, tacs.TACS.Vec)):
+            raise TypeError(
+                "setDesignVars must be called with a dict, numpy array or TACS Vec, "
+                f"not {type(x).__name__}."
+            )
+        elif isinstance(x, np.ndarray) and self.comm.rank != 0:
+            # All design variables are owned by the root proc
+            x = np.empty(0)
         self.staticProblem.setDesignVars(x)
 
         for constr in self.constraints:
@@ -1533,7 +1543,9 @@ class StructProblem(BaseStructProblem):
             self.staticProblem.addDVSens([f], [prodDV], scale=vecT[f_mangled][0])
 
         # Convert result back into a dictionary
-        prodDict = self.convertDesignVecToDict(prodDV.getArray())
+        prodDict = self._removeExcludedDVs(
+            self.convertDesignVecToDict(prodDV.getArray())
+        )
 
         if self.DVGeo is not None:
             prodXpt = self.FEAAssembler.createNodeVec(asBVec=True)
@@ -1742,7 +1754,9 @@ class StructProblem(BaseStructProblem):
             [self._matVecSolve], [dvProd], scale=1.0
         )
         # Convert result back into a dictionary
-        prodDict = self.convertDesignVecToDict(dvProd.getArray())
+        prodDict = self._removeExcludedDVs(
+            self.convertDesignVecToDict(dvProd.getArray())
+        )
 
         if self.DVGeo is not None:
             xptProd = self.FEAAssembler.createNodeVec(asBVec=True)

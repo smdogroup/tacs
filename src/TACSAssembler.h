@@ -342,6 +342,10 @@ class TACSAssembler : public TACSObject {
   // -----------------------------------------
   int getNumDesignVars();
 
+  // Grow the design variable buffers to fit the auxiliary elements
+  // --------------------------------------------------------------
+  void updateAuxElementDesignVarBuffers();
+
   // Get pointers to the start-locations within the data array
   // ---------------------------------------------------------
   void getDataPointers(TacsScalar *data, TacsScalar **v1, TacsScalar **v2,

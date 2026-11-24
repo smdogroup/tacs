@@ -384,6 +384,75 @@ class GlobalDVDistributionTest(unittest.TestCase):
         np.testing.assert_array_equal(xub[num_global_dvs:], 0.1)
         np.testing.assert_array_equal(x0[num_global_dvs:], 0.01)
 
+    def test_load_dvs_added_after_solve_fit_the_dv_buffers(self):
+        """
+        Given a static problem that has been solved, so that its auxiliary element object is attached to the assembler,
+        when an inertial load controlled by global DVs is added to it and a second problem is created,
+        then the second problem reads the design variables correctly.
+
+        Each shell inertial load element has its thickness DV plus three acceleration DVs, which is more than
+        any regular element has, so the assembler has to grow its element DV buffers before it reads them.
+        """
+        p1 = self.fea_assembler.createStaticProblem("p1")
+        p1.solve()
+        p1.addInertialLoad([0.0, 0.0, -9.81], accelVecDVNums=self.g_dv_nums)
+
+        # Read the design variables straight from the elements. The acceleration
+        # DVs are only reported by the new load elements.
+        assembler = self.fea_assembler.assembler
+        xVec = assembler.createDesignVec()
+        assembler.getDesignVars(xVec)
+        x = self.gather(xVec.getArray())
+        self.assertEqual(len(x), self.fea_assembler.getTotalNumDesignVars())
+        np.testing.assert_array_equal(x[self.g_dv_nums], [0.0, 0.0, -9.81])
+
+        p2 = self.fea_assembler.createStaticProblem("p2")
+        x = self.gather(p2.getDesignVars())
+        self.assertEqual(len(x), self.fea_assembler.getTotalNumDesignVars())
+        np.testing.assert_array_equal(x[self.g_dv_nums], [0.0, 0.0, -9.81])
+        self.assertEqual(x[self.p_dv_num], self.P)
+        num_global_dvs = self.fea_assembler.getTotalNumGlobalDVs()
+        np.testing.assert_array_equal(x[num_global_dvs:], 0.01)
+
+    def test_load_value_must_equal_its_dv_value(self):
+        """
+        Assert that adding a pressure, traction or inertial load raises an Error when a value that is assigned a
+        design variable differs from the current value of that design variable, including when different values
+        share one design variable, and that it does not raise when the values are equal.
+        """
+        problem = self.fea_assembler.createStaticProblem("loads")
+        g = [0.0, 0.0, -9.81]
+
+        with self.assertRaises(Error):
+            problem.addPressureToComponents(
+                self.comp_ids, 2.0 * self.P, pressureDVNums=self.p_dv_num
+            )
+        with self.assertRaises(Error):
+            problem.addPressureToElements(
+                [0, 1], [self.P, 2.0 * self.P], pressureDVNums=self.p_dv_num
+            )
+        with self.assertRaises(Error):
+            problem.addTractionToComponents(
+                self.comp_ids, [1.0, 0.0, -9.81], tractionDVNums=self.g_dv_nums
+            )
+        with self.assertRaises(Error):
+            problem.addInertialLoad([0.0, 0.0, -1.0], accelVecDVNums=self.g_dv_nums)
+
+        # Values that are not assigned a design variable are free
+        problem.addInertialLoad(
+            [1.0, 2.0, -9.81], accelVecDVNums=[-1, -1, self.g_dv_nums[2]]
+        )
+        problem.addPressureToComponents(
+            self.comp_ids, self.P, pressureDVNums=self.p_dv_num
+        )
+        problem.addTractionToComponents(self.comp_ids, g, tractionDVNums=self.g_dv_nums)
+
+        # The check is against the current value of the design variable
+        self.double_pressure_dv(problem)
+        problem.addPressureToComponents(
+            self.comp_ids, 2.0 * self.P, pressureDVNums=self.p_dv_num
+        )
+
     def test_static_load_dv_reaches_every_rank(self):
         """
         Given a static problem with a pressure load on every component controlled by a global DV, on two ranks,

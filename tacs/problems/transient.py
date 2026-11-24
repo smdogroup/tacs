@@ -548,6 +548,10 @@ class TransientProblem(TACSProblem):
             Optional 1d or 2d array of global design variable numbers controlling
             each entry of the traction vector. Use negative values for components
             that should not be treated as design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -607,6 +611,10 @@ class TransientProblem(TACSProblem):
             Optional 1d or 2d array of global design variable numbers controlling
             each entry of the traction vector. Use negative values for components
             that should not be treated as design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -667,6 +675,10 @@ class TransientProblem(TACSProblem):
             Global design variable number(s) controlling the pressure magnitude for each element.
             Must be registered via pyTACS.addGlobalDV before problem initialization.
             Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -726,6 +738,10 @@ class TransientProblem(TACSProblem):
             Global design variable number(s) controlling the pressure magnitude for each element.
             Must be registered via pyTACS.addGlobalDV before problem initialization.
             Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -779,6 +795,10 @@ class TransientProblem(TACSProblem):
             The dv num array returned by an array-valued
             :meth:`pyTACS.addGlobalDV <tacs.pytacs.pyTACS.addGlobalDV>` call
             can be passed directly.
+            The design variable is the acceleration component value itself, not a scale factor
+            on ``accelVec``. Each value in ``accelVec`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
 
         inertiaVector : numpy.ndarray or None
             .. deprecated:: 3.13

@@ -35,6 +35,26 @@ TACSTraction3D::TACSTraction3D(int _varsPerNode, int _faceIndex,
     std::copy_n(_trac, 3 * varsPerNode, trac);
   }
   initTracDVNums(_tracDVNums);
+
+  // The design variables set one traction value per variable. That only
+  // matches the storage of trac when the tractions are coordinate components.
+  // With tractionCoordinateComponent == 0, trac holds a direction vector for
+  // each variable, so design variables are not supported.
+  if (!tractionCoordinateComponent) {
+    int hasDVs = 0;
+    for (int i = 0; i < varsPerNode; i++) {
+      if (tracDVNums[i] >= 0) {
+        hasDVs = 1;
+        tracDVNums[i] = -1;
+      }
+    }
+    if (hasDVs) {
+      fprintf(stderr,
+              "TACSTraction3D: Traction design variables are only supported "
+              "when tractionCoordinateComponent is non-zero. The traction "
+              "design variable numbers are ignored\n");
+    }
+  }
 }
 
 TACSTraction3D::TACSTraction3D(

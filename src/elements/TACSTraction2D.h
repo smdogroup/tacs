@@ -19,6 +19,9 @@
 
 class TACSTraction2D : public TACSElement {
  public:
+  // tracDVNums gives a design variable number for each of the varsPerNode
+  // tractions (negative for none). It is only supported when
+  // tractionCoordinateComponent is non-zero.
   TACSTraction2D(int _varsPerNode, int _faceIndex, TACSElementBasis *_basis,
                  const TacsScalar trac[], int tractionCoordinateComponent = 1,
                  const int *tracDVNums = NULL);

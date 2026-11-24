@@ -428,6 +428,59 @@ class TACSProblem(TACSSystem):
                 )
         return dvNums
 
+    def _checkLoadValuesMatchDVs(self, loadValues, dvNums, loadName):
+        """
+        Check that every load value that is assigned a design variable is equal to
+        the current value of that design variable.
+
+        A design variable assigned to a load is the load value itself, not a scale
+        factor on it: the first time the design variables are set, the load takes
+        the value of the design variable. A different value given when the load is
+        added would be silently overwritten, so it is treated as an error. This also
+        catches different load values that are assigned the same design variable.
+
+        This method is collective, it must be called on all procs.
+
+        Parameters
+        ----------
+        loadValues : array_like
+            Load values given by the user.
+        dvNums : array_like
+            Global design variable number of each entry of loadValues. Negative
+            entries are not design variables and are ignored.
+        loadName : str
+            Name of the load quantity, used in the error message.
+        """
+        loadValues = np.asarray(loadValues, dtype=self.dtype).ravel()
+        dvNums = np.asarray(dvNums, dtype=np.intc).ravel()
+        active = dvNums >= 0
+        if not np.any(active):
+            return
+        activeNums = np.ascontiguousarray(dvNums[active])
+        activeVals = loadValues[active]
+
+        # Global design variables are in the external design variable list of
+        # every proc, so they can be read here once the values are distributed.
+        self.x.distributeValues()
+        dvVals = self.x.getValues(activeNums)
+
+        mismatch = ~np.isclose(activeVals, dvVals, rtol=1e-10, atol=1e-30)
+        if np.any(mismatch):
+            badNums, firstInds = np.unique(activeNums[mismatch], return_index=True)
+            details = ", ".join(
+                "DV {} has value {} but was given {}".format(
+                    num, dvVals[mismatch][ind], activeVals[mismatch][ind]
+                )
+                for num, ind in zip(badNums, firstInds, strict=True)
+            )
+            raise self._TACSError(
+                "A design variable assigned to a {name} is the {name} value itself, "
+                "not a scale factor, so the {name} values passed in must equal the "
+                "current values of their design variables: {details}.".format(
+                    name=loadName, details=details
+                )
+            )
+
     def _addTractionToComponents(
         self, auxElems, compIDs, tractions, faceIndex=0, tractionDVNums=None
     ):
@@ -460,6 +513,10 @@ class TACSProblem(TACSSystem):
             uniform assignment or (numElems, tracLen) for per-element assignment.
             Use negative values for components that should not be treated as
             design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         # Make sure compIDs is flat and unique
         compIDs = set(self._flatten(compIDs))
@@ -529,6 +586,10 @@ class TACSProblem(TACSSystem):
             uniform assignment or (numElems, tracLen) for per-element assignment.
             Use negative values for components that should not be treated as
             design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
 
         # Make sure the inputs are the correct shape
@@ -573,6 +634,7 @@ class TACSProblem(TACSSystem):
                 )
             )
         self._checkDVNums(tractionDVNums.ravel())
+        self._checkLoadValuesMatchDVs(tractions, tractionDVNums, "traction")
 
         # First find the corresponding local element ID on each processor
         localElemIDs = self.meshLoader.getLocalElementIDsFromGlobal(
@@ -680,6 +742,10 @@ class TACSProblem(TACSSystem):
         pressureDVNums : int or array_like length 1 or elemIDs
             Global design variable number(s) controlling the pressure magnitude for each element.
             Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         # Make sure compIDs is flat and unique
         compIDs = set(self._flatten(compIDs))
@@ -746,6 +812,10 @@ class TACSProblem(TACSSystem):
         pressureDVNums : int or array_like length 1 or elemIDs
             Global design variable number(s) controlling the pressure magnitude for each element.
             Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         # Make sure the inputs are the correct shape
         elemIDs = np.atleast_1d(elemIDs)
@@ -782,6 +852,7 @@ class TACSProblem(TACSSystem):
 
         # Validate all active (non-negative) DV nums
         self._checkDVNums(pressureDVNums)
+        self._checkLoadValuesMatchDVs(pressures, pressureDVNums, "pressure")
 
         # First find the corresponding local element ID on each processor
         localElemIDs = self.meshLoader.getLocalElementIDsFromGlobal(
@@ -896,11 +967,17 @@ class TACSProblem(TACSSystem):
             Optional array of global design variable numbers (length must match
             accelVec) controlling each entry of the acceleration vector. Use negative values
             for components that should not be treated as design variables.
+            The design variable is the acceleration component value itself, not a scale factor
+            on ``accelVec``. Each value in ``accelVec`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         # Make sure vector is right type
         accelVec = np.atleast_1d(accelVec).astype(self.dtype)
         # Make sure design variable numbers are valid
         accelVecDVNums = self._checkDVNums(accelVecDVNums)
+        if accelVecDVNums is not None and accelVecDVNums.size == accelVec.size:
+            self._checkLoadValuesMatchDVs(accelVec, accelVecDVNums, "acceleration")
         # Get elements on this processor
         localElements = self.assembler.getElements()
         # Loop through every element and apply inertial load

@@ -253,6 +253,39 @@ class StructProblemPyOptTest(unittest.TestCase):
         self.assertEqual(np.size(gobj), optProb.ndvs)
         self.assertTrue(np.any(gobj != 0.0))
 
+    def test_excluded_dvs_are_not_in_transpose_products(self):
+        """
+        Given a StructProblem with a promoted DV excluded,
+        when the transpose products of the function and residual DV derivatives are evaluated,
+        then the product dictionaries hold exactly the DVs that are not excluded.
+        """
+        structProb = self.setup_struct_problem(excludedDVs=["g"])
+        expected = {"pressure_load", "unused_load", "struct"}
+        structProb.solve()
+        dIdxProd = structProb.getdIdXdvTransProd(
+            {"load_compliance": [1.0]}, evalFuncs=["compliance"]
+        )
+        self.assertEqual(set(dIdxProd.keys()), expected)
+        dRdxProd = structProb.getdRdXdvTransProd()
+        self.assertEqual(set(dRdxProd.keys()), expected)
+
+    def test_set_design_vars_accepts_full_design_vector(self):
+        """Assert that StructProblem.setDesignVars updates the DVs when given the full TACS design vector as a numpy array."""
+        structProb = self.structProb
+        x = structProb.staticProblem.getDesignVars()
+        if structProb.comm.rank == 0:
+            x[structProb.promotedDVDict["g_load"]["num"]] = [0.0, 0.0, -5.0]
+        structProb.setDesignVars(x)
+        xDict = structProb.convertDesignVecToDict(
+            structProb.staticProblem.getDesignVars()
+        )
+        np.testing.assert_array_equal(np.real(xDict["g_load"]), [0.0, 0.0, -5.0])
+
+    def test_set_design_vars_rejects_unsupported_type(self):
+        """Assert that StructProblem.setDesignVars raises a TypeError for input that is not a dict, numpy array or TACS Vec."""
+        with self.assertRaises(TypeError):
+            self.structProb.setDesignVars([0.0, 0.0, -5.0])
+
     def test_excluded_dvs_can_still_be_set(self):
         """Assert that StructProblem.setDesignVars still updates a promoted DV that is excluded from the optimization."""
         structProb = self.setup_struct_problem(excludedDVs=["g"])
