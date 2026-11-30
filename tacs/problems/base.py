@@ -1024,11 +1024,19 @@ class TACSProblem(TACSSystem):
             Optional array of global design variable numbers (length must match
             omegaVector) controlling each entry of the rotational velocity vector.
             Use negative values for components that should not be treated as design variables.
+            The design variable is the rotational velocity component value itself, not a scale factor
+            on ``omegaVector``. Each value in ``omegaVector`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
 
         rotCenterDVNums : numpy.ndarray or None
             Optional array of global design variable numbers (length must match
             rotCenter) controlling each entry of the rotation center.
             Use negative values for components that should not be treated as design variables.
+            The design variable is the rotation center coordinate value itself, not a scale factor
+            on ``rotCenter``. Each value in ``rotCenter`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         # Make sure vector is right type
         omegaVector = np.atleast_1d(omegaVector).astype(self.dtype)
@@ -1036,6 +1044,12 @@ class TACSProblem(TACSSystem):
         # Make sure any dv nums are valid
         omegaDVNums = self._checkDVNums(omegaDVNums)
         rotCenterDVNums = self._checkDVNums(rotCenterDVNums)
+        if omegaDVNums is not None and omegaDVNums.size == omegaVector.size:
+            self._checkLoadValuesMatchDVs(
+                omegaVector, omegaDVNums, "rotational velocity"
+            )
+        if rotCenterDVNums is not None and rotCenterDVNums.size == rotCenter.size:
+            self._checkLoadValuesMatchDVs(rotCenter, rotCenterDVNums, "rotation center")
         # Get elements on this processor
         localElements = self.assembler.getElements()
         # Loop through every element and apply centrifugal load

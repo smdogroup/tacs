@@ -736,11 +736,19 @@ class BucklingProblem(TACSProblem):
             The dv num array returned by an array-valued
             :meth:`pyTACS.addGlobalDV <tacs.pytacs.pyTACS.addGlobalDV>` call
             can be passed directly.
+            The design variable is the rotational velocity component value itself, not a scale factor
+            on ``omegaVector``. Each value in ``omegaVector`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
 
         rotCenterDVNums : numpy.ndarray or None
             Optional array of global design variable numbers (length must match
             rotCenter) controlling each entry of the rotation center location.
             Use negative values for components that should not be treated as design variables.
+            The design variable is the rotation center coordinate value itself, not a scale factor
+            on ``rotCenter``. Each value in ``rotCenter`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         self._addCentrifugalLoad(
             self.auxElems,

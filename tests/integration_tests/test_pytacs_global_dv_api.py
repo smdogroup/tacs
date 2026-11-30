@@ -416,7 +416,7 @@ class GlobalDVDistributionTest(unittest.TestCase):
 
     def test_load_value_must_equal_its_dv_value(self):
         """
-        Assert that adding a pressure, traction or inertial load raises an Error when a value that is assigned a
+        Assert that adding a pressure, traction, inertial or centrifugal load raises an Error when a value that is assigned a
         design variable differs from the current value of that design variable, including when different values
         share one design variable, and that it does not raise when the values are equal.
         """
@@ -437,6 +437,18 @@ class GlobalDVDistributionTest(unittest.TestCase):
             )
         with self.assertRaises(Error):
             problem.addInertialLoad([0.0, 0.0, -1.0], accelVecDVNums=self.g_dv_nums)
+
+        # The g dvs stand in for rotational velocity and rotation center dvs
+        with self.assertRaises(Error):
+            problem.addCentrifugalLoad(
+                [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], omegaDVNums=self.g_dv_nums
+            )
+        with self.assertRaises(Error):
+            problem.addCentrifugalLoad(
+                [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], rotCenterDVNums=self.g_dv_nums
+            )
+        problem.addCentrifugalLoad(g, g, omegaDVNums=self.g_dv_nums)
+        problem.addCentrifugalLoad(g, g, rotCenterDVNums=self.g_dv_nums)
 
         # Values that are not assigned a design variable are free
         problem.addInertialLoad(
