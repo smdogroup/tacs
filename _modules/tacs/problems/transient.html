@@ -575,7 +575,13 @@
 <div class="viewcode-block" id="TransientProblem.addTractionToComponents">
 <a class="viewcode-back" href="../../../pytacs/transient.html#tacs.problems.TransientProblem.addTractionToComponents">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">addTractionToComponents</span><span class="p">(</span>
-        <span class="bp">self</span><span class="p">,</span> <span class="n">timeStep</span><span class="p">,</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">tractions</span><span class="p">,</span> <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">faceIndex</span><span class="o">=</span><span class="mi">0</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">timeStep</span><span class="p">,</span>
+        <span class="n">compIDs</span><span class="p">,</span>
+        <span class="n">tractions</span><span class="p">,</span>
+        <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">faceIndex</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+        <span class="n">tractionDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This method is used to add a *FIXED TOTAL TRACTION* on one or more</span>
@@ -602,6 +608,15 @@
 <span class="sd">        faceIndex : int</span>
 <span class="sd">            Indicates which face (side) of element to apply traction to.</span>
 <span class="sd">            Note: not required for certain elements (i.e. shells)</span>
+
+<span class="sd">        tractionDVNums : numpy.ndarray or None</span>
+<span class="sd">            Optional 1d or 2d array of global design variable numbers controlling</span>
+<span class="sd">            each entry of the traction vector. Use negative values for components</span>
+<span class="sd">            that should not be treated as design variables.</span>
+<span class="sd">            The design variable is the traction component value itself, not a scale factor</span>
+<span class="sd">            on ``tractions``. Each value in ``tractions`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
 <span class="sd">        """</span>
         <span class="n">timeIndex</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -614,7 +629,7 @@
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="o">+</span> <span class="n">timeStage</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_addTractionToComponents</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">tractions</span><span class="p">,</span> <span class="n">faceIndex</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">tractions</span><span class="p">,</span> <span class="n">faceIndex</span><span class="p">,</span> <span class="n">tractionDVNums</span>
         <span class="p">)</span></div>
 
 
@@ -628,6 +643,7 @@
         <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="n">faceIndex</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
         <span class="n">nastranOrdering</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">tractionDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This method is used to add a fixed traction to the</span>
@@ -658,6 +674,15 @@
 <span class="sd">        nastranOrdering : bool</span>
 <span class="sd">            Flag signaling whether elemIDs are in TACS (default)</span>
 <span class="sd">            or NASTRAN ordering</span>
+
+<span class="sd">        tractionDVNums : numpy.ndarray or None</span>
+<span class="sd">            Optional 1d or 2d array of global design variable numbers controlling</span>
+<span class="sd">            each entry of the traction vector. Use negative values for components</span>
+<span class="sd">            that should not be treated as design variables.</span>
+<span class="sd">            The design variable is the traction component value itself, not a scale factor</span>
+<span class="sd">            on ``tractions``. Each value in ``tractions`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
 <span class="sd">        """</span>
         <span class="n">timeIndex</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -670,14 +695,25 @@
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="o">+</span> <span class="n">timeStage</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_addTractionToElements</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">elemIDs</span><span class="p">,</span> <span class="n">tractions</span><span class="p">,</span> <span class="n">faceIndex</span><span class="p">,</span> <span class="n">nastranOrdering</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span>
+            <span class="n">elemIDs</span><span class="p">,</span>
+            <span class="n">tractions</span><span class="p">,</span>
+            <span class="n">faceIndex</span><span class="p">,</span>
+            <span class="n">nastranOrdering</span><span class="p">,</span>
+            <span class="n">tractionDVNums</span><span class="p">,</span>
         <span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="TransientProblem.addPressureToComponents">
 <a class="viewcode-back" href="../../../pytacs/transient.html#tacs.problems.TransientProblem.addPressureToComponents">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">addPressureToComponents</span><span class="p">(</span>
-        <span class="bp">self</span><span class="p">,</span> <span class="n">timeStep</span><span class="p">,</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">pressures</span><span class="p">,</span> <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">faceIndex</span><span class="o">=</span><span class="mi">0</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">timeStep</span><span class="p">,</span>
+        <span class="n">compIDs</span><span class="p">,</span>
+        <span class="n">pressures</span><span class="p">,</span>
+        <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">faceIndex</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+        <span class="n">pressureDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This method is used to add a *FIXED TOTAL PRESSURE* on one or more</span>
@@ -705,6 +741,15 @@
 <span class="sd">        faceIndex : int</span>
 <span class="sd">            Indicates which face (side) of element to apply pressure to.</span>
 <span class="sd">            Note: not required for certain elements (i.e. shells)</span>
+
+<span class="sd">        pressureDVNums : int or array_like length 1 or elemIDs</span>
+<span class="sd">            Global design variable number(s) controlling the pressure magnitude for each element.</span>
+<span class="sd">            Must be registered via pyTACS.addGlobalDV before problem initialization.</span>
+<span class="sd">            Use None if the pressure should not be a design variable.</span>
+<span class="sd">            The design variable is the pressure value itself, not a scale factor</span>
+<span class="sd">            on ``pressures``. Each value in ``pressures`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
 <span class="sd">        """</span>
         <span class="n">timeIndex</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -717,7 +762,7 @@
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="o">+</span> <span class="n">timeStage</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_addPressureToComponents</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">pressures</span><span class="p">,</span> <span class="n">faceIndex</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">pressures</span><span class="p">,</span> <span class="n">faceIndex</span><span class="p">,</span> <span class="n">pressureDVNums</span>
         <span class="p">)</span></div>
 
 
@@ -731,6 +776,7 @@
         <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="n">faceIndex</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
         <span class="n">nastranOrdering</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">pressureDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This method is used to add a fixed presure to the</span>
@@ -761,6 +807,15 @@
 <span class="sd">        nastranOrdering : bool</span>
 <span class="sd">            Flag signaling whether elemIDs are in TACS (default)</span>
 <span class="sd">            or NASTRAN ordering</span>
+
+<span class="sd">        pressureDVNums : int or array_like length 1 or elemIDs</span>
+<span class="sd">            Global design variable number(s) controlling the pressure magnitude for each element.</span>
+<span class="sd">            Must be registered via pyTACS.addGlobalDV before problem initialization.</span>
+<span class="sd">            Use None if the pressure should not be a design variable.</span>
+<span class="sd">            The design variable is the pressure value itself, not a scale factor</span>
+<span class="sd">            on ``pressures``. Each value in ``pressures`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
 <span class="sd">        """</span>
         <span class="n">timeIndex</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -773,13 +828,25 @@
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="o">+</span> <span class="n">timeStage</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_addPressureToElements</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">elemIDs</span><span class="p">,</span> <span class="n">pressures</span><span class="p">,</span> <span class="n">faceIndex</span><span class="p">,</span> <span class="n">nastranOrdering</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span>
+            <span class="n">elemIDs</span><span class="p">,</span>
+            <span class="n">pressures</span><span class="p">,</span>
+            <span class="n">faceIndex</span><span class="p">,</span>
+            <span class="n">nastranOrdering</span><span class="p">,</span>
+            <span class="n">pressureDVNums</span><span class="p">,</span>
         <span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="TransientProblem.addInertialLoad">
 <a class="viewcode-back" href="../../../pytacs/transient.html#tacs.problems.TransientProblem.addInertialLoad">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">addInertialLoad</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">timeStep</span><span class="p">,</span> <span class="n">inertiaVector</span><span class="p">,</span> <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">addInertialLoad</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">timeStep</span><span class="p">,</span>
+        <span class="n">accelVec</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">accelVecDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">inertiaVector</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This method is used to add a fixed inertial load at a specified time step</span>
 <span class="sd">        due to a uniform acceleration over the entire model.</span>
@@ -790,14 +857,31 @@
 <span class="sd">        timeStep : int</span>
 <span class="sd">            Time step index to apply load to.</span>
 
-<span class="sd">        inertiaVector : numpy.ndarray</span>
+<span class="sd">        accelVec : numpy.ndarray</span>
 <span class="sd">            Acceleration vector used to define inertial load.</span>
 
 <span class="sd">        timeStage : int or None</span>
 <span class="sd">            Time stage index to apply load to. Default is None, which is applicable only for</span>
 <span class="sd">            multi-step methods like BDF. For multi-stage methods like DIRK, this index must</span>
 <span class="sd">            be specified.</span>
+
+<span class="sd">        accelVecDVNums : numpy.ndarray or None</span>
+<span class="sd">            Optional array of global design variable numbers (length must match</span>
+<span class="sd">            accelVec) controlling each entry of the acceleration vector. Use negative values</span>
+<span class="sd">            for components that should not be treated as design variables.</span>
+<span class="sd">            The dv num array returned by an array-valued</span>
+<span class="sd">            :meth:`pyTACS.addGlobalDV &lt;tacs.pytacs.pyTACS.addGlobalDV&gt;` call</span>
+<span class="sd">            can be passed directly.</span>
+<span class="sd">            The design variable is the acceleration component value itself, not a scale factor</span>
+<span class="sd">            on ``accelVec``. Each value in ``accelVec`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
+
+<span class="sd">        inertiaVector : numpy.ndarray or None</span>
+<span class="sd">            .. deprecated:: 3.13</span>
+<span class="sd">                Use ``accelVec`` instead. This argument will be removed in v3.15.</span>
 <span class="sd">        """</span>
+        <span class="n">accelVec</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolveDeprecatedAccelVec</span><span class="p">(</span><span class="n">accelVec</span><span class="p">,</span> <span class="n">inertiaVector</span><span class="p">)</span>
         <span class="n">timeIndex</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span>
@@ -808,12 +892,20 @@
             <span class="p">)</span>
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="o">+</span> <span class="n">timeStage</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">_addInertialLoad</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">inertiaVector</span><span class="p">)</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_addInertialLoad</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">accelVec</span><span class="p">,</span> <span class="n">accelVecDVNums</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="TransientProblem.addCentrifugalLoad">
 <a class="viewcode-back" href="../../../pytacs/transient.html#tacs.problems.TransientProblem.addCentrifugalLoad">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">addCentrifugalLoad</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">timeStep</span><span class="p">,</span> <span class="n">omegaVector</span><span class="p">,</span> <span class="n">rotCenter</span><span class="p">,</span> <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">addCentrifugalLoad</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">timeStep</span><span class="p">,</span>
+        <span class="n">omegaVector</span><span class="p">,</span>
+        <span class="n">rotCenter</span><span class="p">,</span>
+        <span class="n">timeStage</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">omegaDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">rotCenterDVNums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This method is used to add a fixed centrifugal load at at specified time step</span>
 <span class="sd">        due to a uniform rotational velocity over the entire model.</span>
@@ -834,6 +926,27 @@
 <span class="sd">            Time stage index to apply load to. Default is None, which is applicable only for</span>
 <span class="sd">            multi-step methods like BDF. For multi-stage methods like DIRK, this index must</span>
 <span class="sd">            be specified.</span>
+
+<span class="sd">        omegaDVNums : numpy.ndarray or None</span>
+<span class="sd">            Optional array of global design variable numbers (length must match</span>
+<span class="sd">            omegaVector) controlling each entry of the rotational velocity vector.</span>
+<span class="sd">            Use negative values for components that should not be treated as design variables.</span>
+<span class="sd">            The dv num array returned by an array-valued</span>
+<span class="sd">            :meth:`pyTACS.addGlobalDV &lt;tacs.pytacs.pyTACS.addGlobalDV&gt;` call</span>
+<span class="sd">            can be passed directly.</span>
+<span class="sd">            The design variable is the rotational velocity component value itself, not a scale factor</span>
+<span class="sd">            on ``omegaVector``. Each value in ``omegaVector`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
+
+<span class="sd">        rotCenterDVNums : numpy.ndarray or None</span>
+<span class="sd">            Optional array of global design variable numbers (length must match</span>
+<span class="sd">            rotCenter) controlling each entry of the rotation center location.</span>
+<span class="sd">            Use negative values for components that should not be treated as design variables.</span>
+<span class="sd">            The design variable is the rotation center coordinate value itself, not a scale factor</span>
+<span class="sd">            on ``rotCenter``. Each value in ``rotCenter`` that is assigned a design</span>
+<span class="sd">            variable must therefore equal the current value of that design variable,</span>
+<span class="sd">            otherwise an error is raised.</span>
 <span class="sd">        """</span>
         <span class="n">timeIndex</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -845,7 +958,13 @@
             <span class="p">)</span>
             <span class="n">timeIndex</span> <span class="o">=</span> <span class="n">timeStep</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">numStages</span> <span class="o">+</span> <span class="n">timeStage</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">_addCentrifugalLoad</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span> <span class="n">omegaVector</span><span class="p">,</span> <span class="n">rotCenter</span><span class="p">)</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_addCentrifugalLoad</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">[</span><span class="n">timeIndex</span><span class="p">],</span>
+            <span class="n">omegaVector</span><span class="p">,</span>
+            <span class="n">rotCenter</span><span class="p">,</span>
+            <span class="n">omegaDVNums</span><span class="o">=</span><span class="n">omegaDVNums</span><span class="p">,</span>
+            <span class="n">rotCenterDVNums</span><span class="o">=</span><span class="n">rotCenterDVNums</span><span class="p">,</span>
+        <span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="TransientProblem.addLoadFromBDF">
@@ -929,6 +1048,11 @@
         <span class="n">c2</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getOption</span><span class="p">(</span><span class="s2">"RBEArtificialStiffness"</span><span class="p">)</span>
         <span class="n">tacs</span><span class="o">.</span><span class="n">elements</span><span class="o">.</span><span class="n">RBE2</span><span class="o">.</span><span class="n">setScalingParameters</span><span class="p">(</span><span class="n">c1</span><span class="p">,</span> <span class="n">c2</span><span class="p">)</span>
         <span class="n">tacs</span><span class="o">.</span><span class="n">elements</span><span class="o">.</span><span class="n">RBE3</span><span class="o">.</span><span class="n">setScalingParameters</span><span class="p">(</span><span class="n">c1</span><span class="p">,</span> <span class="n">c2</span><span class="p">)</span>
+        <span class="c1"># Update design variables on all auxiliary elements. This problem holds</span>
+        <span class="c1"># one auxiliary element object per time step, so the single object</span>
+        <span class="c1"># attached to the assembler cannot be relied on here. The loop over</span>
+        <span class="c1"># elements itself is done in the C++ layer.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAuxElemDesignVars</span><span class="p">()</span>
 
 <div class="viewcode-block" id="TransientProblem.solve">
 <a class="viewcode-back" href="../../../pytacs/transient.html#tacs.problems.TransientProblem.solve">[docs]</a>

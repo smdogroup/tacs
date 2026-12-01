@@ -323,7 +323,7 @@ right hand side vector given the equation below:</p>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.addTractionToComponents">
-<span class="sig-name descname"><span class="pre">addTractionToComponents</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">compIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tractions</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addTractionToComponents"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addTractionToComponents" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addTractionToComponents</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">compIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tractions</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tractionDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addTractionToComponents"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addTractionToComponents" title="Link to this definition">¶</a></dt>
 <dd><p>This method is used to add a <em>FIXED TOTAL TRACTION</em> on one or more
 components, defined by COMPIDs. The purpose of this routine is
 to add loads that remain fixed throughout an optimization.</p>
@@ -335,6 +335,13 @@ to determine this.</p></li>
 <li><p><strong>tractions</strong> (<em>Numpy array length 1</em><em> or </em><em>compIDs</em>) -- Array of traction vectors for each component</p></li>
 <li><p><strong>faceIndex</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) -- Indicates which face (side) of element to apply traction to.
 Note: not required for certain elements (i.e. shells)</p></li>
+<li><p><strong>tractionDVNums</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) -- Optional 1d or 2d array of global design variable numbers controlling
+each entry of the traction vector. Use negative values for components
+that should not be treated as design variables.
+The design variable is the traction component value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">tractions</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">tractions</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
 </ul>
 </dd>
 </dl>
@@ -342,7 +349,7 @@ Note: not required for certain elements (i.e. shells)</p></li>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.addTractionToElements">
-<span class="sig-name descname"><span class="pre">addTractionToElements</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">elemIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tractions</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nastranOrdering</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addTractionToElements"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addTractionToElements" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addTractionToElements</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">elemIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tractions</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nastranOrdering</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tractionDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addTractionToElements"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addTractionToElements" title="Link to this definition">¶</a></dt>
 <dd><p>This method is used to add a fixed traction to the
 selected element IDs. Tractions can be specified on an
 element by element basis (if tractions is a 2d array) or
@@ -356,6 +363,13 @@ set to a uniform value (if tractions is a 1d array)</p>
 Note: not required for certain elements (i.e. shells)</p></li>
 <li><p><strong>nastranOrdering</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) -- Flag signaling whether elemIDs are in TACS (default)
 or NASTRAN ordering</p></li>
+<li><p><strong>tractionDVNums</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) -- Optional 1d or 2d array of global design variable numbers controlling
+each entry of the traction vector. Use negative values for components
+that should not be treated as design variables.
+The design variable is the traction component value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">tractions</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">tractions</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
 </ul>
 </dd>
 </dl>
@@ -363,7 +377,7 @@ or NASTRAN ordering</p></li>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.addPressureToComponents">
-<span class="sig-name descname"><span class="pre">addPressureToComponents</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">compIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pressures</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addPressureToComponents"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addPressureToComponents" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addPressureToComponents</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">compIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pressures</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pressureDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addPressureToComponents"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addPressureToComponents" title="Link to this definition">¶</a></dt>
 <dd><p>This method is used to add a <em>FIXED TOTAL PRESSURE</em> on one or more
 components, defined by COMPIds. The purpose of this routine is
 to add loads that remain fixed throughout an optimization. An example
@@ -376,6 +390,13 @@ to determine this.</p></li>
 <li><p><strong>pressures</strong> (<em>Numpy array length 1</em><em> or </em><em>compIDs</em>) -- Array of pressure values for each component</p></li>
 <li><p><strong>faceIndex</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) -- Indicates which face (side) of element to apply pressure to.
 Note: not required for certain elements (i.e. shells)</p></li>
+<li><p><strong>pressureDVNums</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> or </em><em>array_like length 1</em><em> or </em><em>elemIDs</em>) -- Global design variable number(s) controlling the pressure magnitude for each element.
+Must be registered via pyTACS.addGlobalDV before problem initialization.
+Use None if the pressure should not be a design variable.
+The design variable is the pressure value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">pressures</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">pressures</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
 </ul>
 </dd>
 </dl>
@@ -383,7 +404,7 @@ Note: not required for certain elements (i.e. shells)</p></li>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.addPressureToElements">
-<span class="sig-name descname"><span class="pre">addPressureToElements</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">elemIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pressures</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nastranOrdering</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addPressureToElements"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addPressureToElements" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addPressureToElements</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">elemIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pressures</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">faceIndex</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nastranOrdering</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pressureDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addPressureToElements"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addPressureToElements" title="Link to this definition">¶</a></dt>
 <dd><p>This method is used to add a fixed presure to the
 selected element IDs. Pressures can be specified on an
 element by element basis (if pressures is an array) or
@@ -397,6 +418,13 @@ set to a uniform value (if pressures is a scalar)</p>
 Note: not required for certain elements (i.e. shells)</p></li>
 <li><p><strong>nastranOrdering</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) -- Flag signaling whether elemIDs are in TACS (default)
 or NASTRAN ordering</p></li>
+<li><p><strong>pressureDVNums</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> or </em><em>array_like length 1</em><em> or </em><em>elemIDs</em>) -- Global design variable number(s) controlling the pressure magnitude for each element.
+Must be registered via pyTACS.addGlobalDV before problem initialization.
+Use None if the pressure should not be a design variable.
+The design variable is the pressure value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">pressures</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">pressures</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
 </ul>
 </dd>
 </dl>
@@ -404,20 +432,36 @@ or NASTRAN ordering</p></li>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.addInertialLoad">
-<span class="sig-name descname"><span class="pre">addInertialLoad</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">inertiaVector</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addInertialLoad"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addInertialLoad" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addInertialLoad</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">accelVec</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">accelVecDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inertiaVector</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addInertialLoad"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addInertialLoad" title="Link to this definition">¶</a></dt>
 <dd><p>This method is used to add a fixed inertial load due to
 a uniform acceleration over the entire model.
 This is most commonly used to model gravity loads on a model.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>inertiaVector</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- Acceleration vector used to define inertial load.</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>accelVec</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- Acceleration vector used to define inertial load.</p></li>
+<li><p><strong>accelVecDVNums</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) -- Optional array of global design variable numbers (length must match
+accelVec) controlling each entry of the acceleration vector. Use negative values
+for components that should not be treated as design variables.
+The dv num array returned by an array-valued
+<a class="reference internal" href="pytacs_module.html#tacs.pytacs.pyTACS.addGlobalDV" title="tacs.pytacs.pyTACS.addGlobalDV"><code class="xref py py-meth docutils literal notranslate"><span class="pre">pyTACS.addGlobalDV</span></code></a> call
+can be passed directly.
+The design variable is the acceleration component value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">accelVec</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">accelVec</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
+<li><p><strong>inertiaVector</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) -- <div class="deprecated">
+<p><span class="versionmodified deprecated">Deprecated since version 3.13: </span>Use <code class="docutils literal notranslate"><span class="pre">accelVec</span></code> instead. This argument will be removed in v3.15.</p>
+</div>
+</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.addCentrifugalLoad">
-<span class="sig-name descname"><span class="pre">addCentrifugalLoad</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">omegaVector</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rotCenter</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">firstOrder</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addCentrifugalLoad"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addCentrifugalLoad" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addCentrifugalLoad</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">omegaVector</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rotCenter</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">firstOrder</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">omegaDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rotCenterDVNums</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/buckling.html#BucklingProblem.addCentrifugalLoad"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.BucklingProblem.addCentrifugalLoad" title="Link to this definition">¶</a></dt>
 <dd><p>This method is used to add a fixed centrifugal load due to a
 uniform rotational velocity over the entire model.
 This is most commonly used to model rotors, rolling aircraft, etc.</p>
@@ -428,6 +472,23 @@ This is most commonly used to model rotors, rolling aircraft, etc.</p>
 <li><p><strong>rotCenter</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- Location of center of rotation used to define centrifugal load.</p></li>
 <li><p><strong>firstOrder</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>, </em><em>optional</em>) -- Whether to use first order approximation for centrifugal load,
 which computes the force in the displaced position. By default False</p></li>
+<li><p><strong>omegaDVNums</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) -- Optional array of global design variable numbers (length must match
+omegaVector) controlling each entry of the rotational velocity vector.
+Use negative values for components that should not be treated as design variables.
+The dv num array returned by an array-valued
+<a class="reference internal" href="pytacs_module.html#tacs.pytacs.pyTACS.addGlobalDV" title="tacs.pytacs.pyTACS.addGlobalDV"><code class="xref py py-meth docutils literal notranslate"><span class="pre">pyTACS.addGlobalDV</span></code></a> call
+can be passed directly.
+The design variable is the rotational velocity component value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">omegaVector</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">omegaVector</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
+<li><p><strong>rotCenterDVNums</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) -- Optional array of global design variable numbers (length must match
+rotCenter) controlling each entry of the rotation center location.
+Use negative values for components that should not be treated as design variables.
+The design variable is the rotation center coordinate value itself, not a scale factor
+on <code class="docutils literal notranslate"><span class="pre">rotCenter</span></code>. Each value in <code class="docutils literal notranslate"><span class="pre">rotCenter</span></code> that is assigned a design
+variable must therefore equal the current value of that design variable,
+otherwise an error is raised.</p></li>
 </ul>
 </dd>
 </dl>
@@ -820,6 +881,27 @@ options to the stdout on the root processor</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="tacs.problems.BucklingProblem.setDesignVarRange">
+<span class="sig-name descname"><span class="pre">setDesignVarRange</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">xlb</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">xub</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#tacs.problems.BucklingProblem.setDesignVarRange" title="Link to this definition">¶</a></dt>
+<dd><p>Set the lower/upper bounds reported for the design variables.</p>
+<p>This is called by pyTACS when it creates this object, so that the bounds
+reported here match the ones pyTACS computed. Querying the assembler
+directly is not equivalent: bounds supplied through
+<a class="reference internal" href="pytacs_module.html#tacs.pytacs.pyTACS.addGlobalDV" title="tacs.pytacs.pyTACS.addGlobalDV"><code class="xref py py-meth docutils literal notranslate"><span class="pre">pyTACS.addGlobalDV</span></code></a> are not
+stored in any element, and the auxiliary elements that consume load
+design variables report an unbounded range, so an assembler query would
+discard the user's bounds once auxiliary loads are attached.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>xlb</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- The design variable lower bound.</p></li>
+<li><p><strong>xub</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- The design variable upper bound.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.BucklingProblem.setDesignVars">
 <span class="sig-name descname"><span class="pre">setDesignVars</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#tacs.problems.BucklingProblem.setDesignVars" title="Link to this definition">¶</a></dt>
 <dd><p>Update the design variables used by tacs.</p>
@@ -948,6 +1030,7 @@ Optional tacs_aim arg for TacsAim wrapper class object in root/tacs/caps2tacs/</
 <li><a class="reference internal" href="#tacs.problems.BucklingProblem.printModifiedOptions"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.printModifiedOptions()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.problems.BucklingProblem.printOptions"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.printOptions()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.problems.BucklingProblem.setCoordName"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.setCoordName()</span></code></a></li>
+<li><a class="reference internal" href="#tacs.problems.BucklingProblem.setDesignVarRange"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.setDesignVarRange()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.problems.BucklingProblem.setDesignVars"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.setDesignVars()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.problems.BucklingProblem.setNodes"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.setNodes()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.problems.BucklingProblem.setOptions"><code class="docutils literal notranslate"><span class="pre">BucklingProblem.setOptions()</span></code></a></li>

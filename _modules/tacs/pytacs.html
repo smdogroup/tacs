@@ -291,7 +291,7 @@
 <div class="viewcode-block" id="pyTACS.addGlobalDV">
 <a class="viewcode-back" href="../../pytacs/pytacs_module.html#tacs.pytacs.pyTACS.addGlobalDV">[docs]</a>
     <span class="nd">@preinitialize_method</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">addGlobalDV</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">descript</span><span class="p">,</span> <span class="n">value</span><span class="p">,</span> <span class="n">lower</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">upper</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mf">1.0</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">addGlobalDV</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">descript</span><span class="p">,</span> <span class="n">value</span><span class="p">,</span> <span class="n">lower</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">upper</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add a global design variable that can affect multiple components.</span>
 
@@ -308,24 +308,80 @@
 <span class="sd">        descript : str</span>
 <span class="sd">            A user-supplied string that can be used to retrieve the</span>
 <span class="sd">            variable number and value elemCallBackFunction.</span>
-<span class="sd">        value : float</span>
-<span class="sd">            Initial value for variable.</span>
-<span class="sd">        lower : float</span>
-<span class="sd">            Lower bound. This may be None for unbounded</span>
-<span class="sd">        upper : float</span>
-<span class="sd">            Upper bound. This may be None for unbounded</span>
-<span class="sd">        scale : float</span>
-<span class="sd">            Scale factor for variable</span>
+<span class="sd">        value : float or array-like</span>
+<span class="sd">            Initial value for variable. If array-like, one design variable</span>
+<span class="sd">            is created per entry, numbered consecutively.</span>
+<span class="sd">        lower : float or array-like</span>
+<span class="sd">            Lower bound. Scalars are broadcast to all entries.</span>
+<span class="sd">            This may be None for unbounded</span>
+<span class="sd">        upper : float or array-like</span>
+<span class="sd">            Upper bound. Scalars are broadcast to all entries.</span>
+<span class="sd">            This may be None for unbounded</span>
+<span class="sd">        scale : float or array-like</span>
+<span class="sd">            Scale factor for variable. Scalars are broadcast to all entries.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        int or numpy.ndarray[int]</span>
+<span class="sd">            The design variable number(s) assigned to the global design variable.</span>
+<span class="sd">            An int if `value` was a scalar, an array of consecutive dv nums if</span>
+<span class="sd">            `value` was array-like.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">scale</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">scale</span> <span class="o">=</span> <span class="mf">1.0</span>
+
+        <span class="n">isArrayDV</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">isArrayDV</span><span class="p">:</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">value</span><span class="p">))</span>
+            <span class="k">if</span> <span class="n">value</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Value for global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' must be a scalar or 1D array, "</span>
+                    <span class="sa">f</span><span class="s2">"but has </span><span class="si">{</span><span class="n">value</span><span class="o">.</span><span class="n">ndim</span><span class="si">}</span><span class="s2"> dimensions."</span>
+                <span class="p">)</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Value array for global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' cannot be empty."</span>
+                <span class="p">)</span>
+            <span class="n">numDVs</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+            <span class="n">num</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">dvNum</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">dvNum</span> <span class="o">+</span> <span class="n">numDVs</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">intc</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">numDVs</span> <span class="o">=</span> <span class="mi">1</span>
+            <span class="n">num</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">dvNum</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">_broadcastToGroup</span><span class="p">(</span><span class="n">inputVal</span><span class="p">,</span> <span class="n">inputName</span><span class="p">):</span>
+<span class="w">            </span><span class="sd">"""Normalize lower/upper/scale to None, a scalar (scalar DV), or a length-numDVs array."""</span>
+            <span class="k">if</span> <span class="n">inputVal</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">inputVal</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">isArrayDV</span> <span class="ow">and</span> <span class="n">inputVal</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">numDVs</span><span class="p">,</span> <span class="n">inputVal</span><span class="p">)</span>
+                <span class="k">return</span> <span class="n">inputVal</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">isArrayDV</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="n">inputName</span><span class="si">}</span><span class="s2">' for global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' cannot be array-like "</span>
+                    <span class="s2">"when 'value' is a scalar."</span>
+                <span class="p">)</span>
+            <span class="n">inputVal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">inputVal</span><span class="p">))</span>
+            <span class="k">if</span> <span class="n">inputVal</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">inputVal</span><span class="p">)</span> <span class="o">!=</span> <span class="n">numDVs</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="n">inputName</span><span class="si">}</span><span class="s2">' for global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' must be a scalar "</span>
+                    <span class="sa">f</span><span class="s2">"or a 1D array of length </span><span class="si">{</span><span class="n">numDVs</span><span class="si">}</span><span class="s2"> (the length of 'value')."</span>
+                <span class="p">)</span>
+            <span class="k">return</span> <span class="n">inputVal</span>
+
+        <span class="n">lower</span> <span class="o">=</span> <span class="n">_broadcastToGroup</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="s2">"lower"</span><span class="p">)</span>
+        <span class="n">upper</span> <span class="o">=</span> <span class="n">_broadcastToGroup</span><span class="p">(</span><span class="n">upper</span><span class="p">,</span> <span class="s2">"upper"</span><span class="p">)</span>
+        <span class="n">scale</span> <span class="o">=</span> <span class="n">_broadcastToGroup</span><span class="p">(</span><span class="n">scale</span><span class="p">,</span> <span class="s2">"scale"</span><span class="p">)</span>
+
         <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">[</span><span class="n">descript</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
-            <span class="s2">"num"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">dvNum</span><span class="p">,</span>
+            <span class="s2">"num"</span><span class="p">:</span> <span class="n">num</span><span class="p">,</span>
             <span class="s2">"value"</span><span class="p">:</span> <span class="n">value</span><span class="p">,</span>
             <span class="s2">"lowerBound"</span><span class="p">:</span> <span class="n">lower</span><span class="p">,</span>
             <span class="s2">"upperBound"</span><span class="p">:</span> <span class="n">upper</span><span class="p">,</span>
-            <span class="s2">"isMassDV"</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span>
+            <span class="c1"># Array DVs track mass DV assignment per entry</span>
+            <span class="s2">"isMassDV"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">numDVs</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span> <span class="k">if</span> <span class="n">isArrayDV</span> <span class="k">else</span> <span class="kc">False</span><span class="p">,</span>
         <span class="p">}</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">dvNum</span> <span class="o">+=</span> <span class="mi">1</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">scaleList</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">scale</span><span class="p">)</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">dvNum</span> <span class="o">+=</span> <span class="n">numDVs</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">scaleList</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">scale</span><span class="p">)</span><span class="o">.</span><span class="n">tolist</span><span class="p">())</span>
+        <span class="k">return</span> <span class="n">num</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span> <span class="k">if</span> <span class="n">isArrayDV</span> <span class="k">else</span> <span class="n">num</span></div>
 
 
 <div class="viewcode-block" id="pyTACS.getGlobalDVs">
@@ -367,7 +423,11 @@
 <span class="sd">        globalDVNums : list[int]</span>
 <span class="sd">            List holding dv nums corresponding to global DVs.</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">[</span><span class="n">descript</span><span class="p">][</span><span class="s2">"num"</span><span class="p">]</span> <span class="k">for</span> <span class="n">descript</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">]</span></div>
+        <span class="k">return</span> <span class="p">[</span>
+            <span class="nb">int</span><span class="p">(</span><span class="n">num</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">descript</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span>
+            <span class="k">for</span> <span class="n">num</span> <span class="ow">in</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">[</span><span class="n">descript</span><span class="p">][</span><span class="s2">"num"</span><span class="p">])</span>
+        <span class="p">]</span></div>
 
 
 <div class="viewcode-block" id="pyTACS.getTotalNumGlobalDVs">
@@ -378,24 +438,26 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        globalDVs : dict</span>
-<span class="sd">            Dictionary holding global dv information.</span>
+<span class="sd">        numGlobalDVs : int</span>
+<span class="sd">            Total number of global DVs (array-valued keys count once per entry).</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">)</span></div>
+        <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">dv_info</span><span class="p">[</span><span class="s2">"num"</span><span class="p">])</span><span class="o">.</span><span class="n">size</span> <span class="k">for</span> <span class="n">dv_info</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="o">.</span><span class="n">values</span><span class="p">()</span>
+        <span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="pyTACS.assignMassDV">
 <a class="viewcode-back" href="../../pytacs/pytacs_module.html#tacs.pytacs.pyTACS.assignMassDV">[docs]</a>
     <span class="nd">@preinitialize_method</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">assignMassDV</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">descript</span><span class="p">,</span> <span class="n">eIDs</span><span class="p">,</span> <span class="n">dvName</span><span class="o">=</span><span class="s2">"m"</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">assignMassDV</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">descript</span><span class="p">,</span> <span class="n">eIDs</span><span class="p">,</span> <span class="n">dvName</span><span class="o">=</span><span class="s2">"m"</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Assign a global DV to a point mass element.</span>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
 <span class="sd">        descript : str</span>
-<span class="sd">            Global DV key to assign mass design variable to. If the key is does not exist,</span>
-<span class="sd">            it will automatically be created and added to global DVs.</span>
+<span class="sd">            Global DV key to assign mass design variable to. If the key does not exist,</span>
+<span class="sd">            it will automatically be created and added to global DVs as a scalar DV.</span>
 
 <span class="sd">        eIDs : int or list[int]</span>
 <span class="sd">            Element IDs of concentrated mass to assign DV to (NASTRAN ordering)</span>
@@ -404,6 +466,11 @@
 <span class="sd">            Name of mass property to apply DV to.</span>
 <span class="sd">            May be `m` for mass, `I11`, `I22`, `I12`, etc. for moment of inertia components.</span>
 <span class="sd">            Defaults to `m` (mass).</span>
+
+<span class="sd">        index : int or None</span>
+<span class="sd">            Entry of an array-valued global DV to assign as the mass DV.</span>
+<span class="sd">            Required if `descript` refers to an array-valued global DV,</span>
+<span class="sd">            must be None (default) for scalar global DVs.</span>
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
@@ -427,17 +494,49 @@
 
         <span class="c1"># Check if descript already exists in global dvs, if not add it</span>
         <span class="k">if</span> <span class="n">descript</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">index</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' does not exist, so 'index' cannot be used. "</span>
+                    <span class="s2">"Add it through `addGlobalDV` first, or call without 'index' "</span>
+                    <span class="s2">"to automatically create a scalar global DV."</span>
+                <span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">addGlobalDV</span><span class="p">(</span><span class="n">descript</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
 
         <span class="n">dv_dict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="p">[</span><span class="n">descript</span><span class="p">]</span>
 
-        <span class="c1"># Flag this global dv as being a mass dv</span>
-        <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"isMassDV"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="c1"># Mass DVs modify a single scalar element property, so for array-valued</span>
+        <span class="c1"># global DVs a single entry must be selected through 'index'</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">dv_dict</span><span class="p">[</span><span class="s2">"num"</span><span class="p">])</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">numDVs</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">dv_dict</span><span class="p">[</span><span class="s2">"num"</span><span class="p">])</span>
+            <span class="k">if</span> <span class="n">index</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' is array-valued, 'index' must be specified "</span>
+                    <span class="s2">"to select which entry to assign as a mass DV."</span>
+                <span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="o">-</span><span class="n">numDVs</span> <span class="o">&lt;=</span> <span class="n">index</span> <span class="o">&lt;</span> <span class="n">numDVs</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"'index' </span><span class="si">{</span><span class="n">index</span><span class="si">}</span><span class="s2"> is out of range for array-valued global DV "</span>
+                    <span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' of length </span><span class="si">{</span><span class="n">numDVs</span><span class="si">}</span><span class="s2">."</span>
+                <span class="p">)</span>
+            <span class="c1"># Flag this entry of the global dv as being a mass dv</span>
+            <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"isMassDV"</span><span class="p">][</span><span class="n">index</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
 
-        <span class="n">massDV</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"num"</span><span class="p">]</span>
-        <span class="n">value</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]</span>
-        <span class="n">ub</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"upperBound"</span><span class="p">]</span>
-        <span class="n">lb</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"lowerBound"</span><span class="p">]</span>
+            <span class="n">massDV</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">dv_dict</span><span class="p">[</span><span class="s2">"num"</span><span class="p">][</span><span class="n">index</span><span class="p">])</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"value"</span><span class="p">][</span><span class="n">index</span><span class="p">]</span>
+            <span class="n">ub</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"upperBound"</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"upperBound"</span><span class="p">][</span><span class="n">index</span><span class="p">]</span>
+            <span class="n">lb</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"lowerBound"</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"lowerBound"</span><span class="p">][</span><span class="n">index</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">index</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="bp">self</span><span class="o">.</span><span class="n">_TACSError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Global DV '</span><span class="si">{</span><span class="n">descript</span><span class="si">}</span><span class="s2">' is scalar, 'index' is not applicable."</span>
+                <span class="p">)</span>
+            <span class="c1"># Flag this global dv as being a mass dv</span>
+            <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"isMassDV"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+
+            <span class="n">massDV</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"num"</span><span class="p">]</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]</span>
+            <span class="n">ub</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"upperBound"</span><span class="p">]</span>
+            <span class="n">lb</span> <span class="o">=</span> <span class="n">dv_dict</span><span class="p">[</span><span class="s2">"lowerBound"</span><span class="p">]</span>
 
         <span class="k">for</span> <span class="n">eID</span> <span class="ow">in</span> <span class="n">eIDs</span><span class="p">:</span>
             <span class="c1"># If the element ID hasn't already been added to massDVs, add it</span>
@@ -927,8 +1026,9 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_createOutputGroups</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_createElements</span><span class="p">(</span><span class="n">elemCallBack</span><span class="p">)</span>
 
+        <span class="n">global_dv_nums</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getGlobalDVNums</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="o">.</span><span class="n">createTACSAssembler</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">varsPerNode</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">massDVs</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">varsPerNode</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">massDVs</span><span class="p">,</span> <span class="n">globalDVNums</span><span class="o">=</span><span class="n">global_dv_nums</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_createOutputViewer</span><span class="p">()</span>
 
@@ -939,17 +1039,111 @@
         <span class="c1"># Store initial design variable values</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">x0</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">createDesignVec</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">getDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
+        <span class="c1"># Overwrite with any global DV initial values specified by the user</span>
+        <span class="n">global_dv_nums</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">global_dv_vals</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">dv_info</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+            <span class="k">if</span> <span class="n">dv_info</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">global_dv_nums</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">dv_info</span><span class="p">[</span><span class="s2">"num"</span><span class="p">]))</span>
+                <span class="n">global_dv_vals</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">dv_info</span><span class="p">[</span><span class="s2">"value"</span><span class="p">]))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_setGlobalDVValues</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">,</span> <span class="n">global_dv_nums</span><span class="p">,</span> <span class="n">global_dv_vals</span><span class="p">)</span>
 
         <span class="c1"># Store design variable upper/lower-bounds</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">xub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">createDesignVec</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">xlb</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">createDesignVec</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">getDesignVarRange</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">xlb</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">xub</span><span class="p">)</span>
+        <span class="c1"># getDesignVarRange only fills in entries held by regular elements.</span>
+        <span class="c1"># Global DVs that are only consumed by aux element loads (which don't</span>
+        <span class="c1"># exist yet) would otherwise keep lb = ub = 0 from createDesignVec, so</span>
+        <span class="c1"># find every DV num some regular element holds and fall back to the</span>
+        <span class="c1"># unbounded default for global DVs outside that set.</span>
+        <span class="n">local_held_dvs</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+        <span class="k">for</span> <span class="n">elem_index</span><span class="p">,</span> <span class="n">elem</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">getElements</span><span class="p">()):</span>
+            <span class="n">local_held_dvs</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">num</span><span class="p">)</span> <span class="k">for</span> <span class="n">num</span> <span class="ow">in</span> <span class="n">elem</span><span class="o">.</span><span class="n">getDesignVarNums</span><span class="p">(</span><span class="n">elem_index</span><span class="p">))</span>
+        <span class="n">held_dvs</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span><span class="o">.</span><span class="n">union</span><span class="p">(</span><span class="o">*</span><span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">allgather</span><span class="p">(</span><span class="n">local_held_dvs</span><span class="p">))</span>
+        <span class="c1"># Overwrite with any global DV bounds specified by the user</span>
+        <span class="n">global_dv_nums_ub</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">global_dv_vals_ub</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">global_dv_nums_lb</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">global_dv_vals_lb</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">dv_info</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">globalDVs</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+            <span class="n">dv_nums</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">dv_info</span><span class="p">[</span><span class="s2">"num"</span><span class="p">])</span>
+            <span class="k">for</span> <span class="n">bound_name</span><span class="p">,</span> <span class="n">dv_nums_out</span><span class="p">,</span> <span class="n">dv_vals_out</span><span class="p">,</span> <span class="n">default_bound</span> <span class="ow">in</span> <span class="p">(</span>
+                <span class="p">(</span>
+                    <span class="s2">"upperBound"</span><span class="p">,</span>
+                    <span class="n">global_dv_nums_ub</span><span class="p">,</span>
+                    <span class="n">global_dv_vals_ub</span><span class="p">,</span>
+                    <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">LARGE_DV_BOUND</span><span class="p">,</span>
+                <span class="p">),</span>
+                <span class="p">(</span>
+                    <span class="s2">"lowerBound"</span><span class="p">,</span>
+                    <span class="n">global_dv_nums_lb</span><span class="p">,</span>
+                    <span class="n">global_dv_vals_lb</span><span class="p">,</span>
+                    <span class="o">-</span><span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">LARGE_DV_BOUND</span><span class="p">,</span>
+                <span class="p">),</span>
+            <span class="p">):</span>
+                <span class="k">if</span> <span class="n">dv_info</span><span class="p">[</span><span class="n">bound_name</span><span class="p">]</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">dv_nums_out</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">dv_nums</span><span class="p">)</span>
+                    <span class="n">dv_vals_out</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">dv_info</span><span class="p">[</span><span class="n">bound_name</span><span class="p">]))</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="c1"># Unbounded: element-held entries keep the range the</span>
+                    <span class="c1"># elements reported, the rest get the unbounded default</span>
+                    <span class="n">unheld</span> <span class="o">=</span> <span class="p">[</span><span class="n">num</span> <span class="k">for</span> <span class="n">num</span> <span class="ow">in</span> <span class="n">dv_nums</span> <span class="k">if</span> <span class="n">num</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">held_dvs</span><span class="p">]</span>
+                    <span class="n">dv_nums_out</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">unheld</span><span class="p">)</span>
+                    <span class="n">dv_vals_out</span><span class="o">.</span><span class="n">extend</span><span class="p">([</span><span class="n">default_bound</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">unheld</span><span class="p">))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_setGlobalDVValues</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">xub</span><span class="p">,</span> <span class="n">global_dv_nums_ub</span><span class="p">,</span> <span class="n">global_dv_vals_ub</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_setGlobalDVValues</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">xlb</span><span class="p">,</span> <span class="n">global_dv_nums_lb</span><span class="p">,</span> <span class="n">global_dv_vals_lb</span><span class="p">)</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_isNonlinear</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_checkNonlinearity</span><span class="p">()</span>
 
         <span class="c1"># Vector used to store temporarily store state variables</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">tempVec</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">createVec</span><span class="p">()</span></div>
 
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_initializeSystem</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">system</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Apply this pyTACS object's state to a newly created problem/constraint.</span>
+
+<span class="sd">        Sets the original design variables and node coordinates, in case they</span>
+<span class="sd">        have changed since the assembler was created, and hands over the design</span>
+<span class="sd">        variable bounds. The bounds have to be passed explicitly because bounds</span>
+<span class="sd">        supplied to addGlobalDV are not stored in any element, so the system</span>
+<span class="sd">        cannot recover them from the assembler.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        system : tacs.system.TACSSystem</span>
+<span class="sd">            The problem or constraint object to initialize.</span>
+<span class="sd">        """</span>
+        <span class="n">system</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
+        <span class="n">system</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="n">system</span><span class="o">.</span><span class="n">setDesignVarRange</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">xlb</span><span class="o">.</span><span class="n">getArray</span><span class="p">(),</span> <span class="bp">self</span><span class="o">.</span><span class="n">xub</span><span class="o">.</span><span class="n">getArray</span><span class="p">())</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_setGlobalDVValues</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">vec</span><span class="p">,</span> <span class="n">dv_nums</span><span class="p">,</span> <span class="n">dv_vals</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Insert global DV values into a distributed design vec.</span>
+
+<span class="sd">        Every proc holds the full list of global DV numbers and values, so every</span>
+<span class="sd">        proc calls setValues with INSERT_VALUES. The owning proc of each index</span>
+<span class="sd">        therefore writes the exact value locally, including an exact zero -- an</span>
+<span class="sd">        INSERT_NONZERO_VALUES insert here would silently skip zeros and leave</span>
+<span class="sd">        the value or bound at whatever the elements reported.</span>
+
+<span class="sd">        The reverse communication in begin/endSetValues must stay on</span>
+<span class="sd">        INSERT_NONZERO_VALUES. It ships each proc's *entire* external array, and</span>
+<span class="sd">        that array is zeroed after every set cycle, so an INSERT_VALUES reverse</span>
+<span class="sd">        op would overwrite every other proc's owned design variables with zeros.</span>
+<span class="sd">        The non-owning procs' contributions are redundant with the owner's local</span>
+<span class="sd">        insert, so dropping their zeros loses nothing.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">dv_nums</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="n">vec</span><span class="o">.</span><span class="n">setValues</span><span class="p">(</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">dv_nums</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">intc</span><span class="p">),</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">dv_vals</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">dtype</span><span class="p">),</span>
+            <span class="n">op</span><span class="o">=</span><span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">INSERT_VALUES</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">vec</span><span class="o">.</span><span class="n">beginSetValues</span><span class="p">(</span><span class="n">op</span><span class="o">=</span><span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">INSERT_NONZERO_VALUES</span><span class="p">)</span>
+        <span class="n">vec</span><span class="o">.</span><span class="n">endSetValues</span><span class="p">(</span><span class="n">op</span><span class="o">=</span><span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">INSERT_NONZERO_VALUES</span><span class="p">)</span>
+        <span class="n">vec</span><span class="o">.</span><span class="n">distributeValues</span><span class="p">()</span>
 
     <span class="nd">@postinitialize_method</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_checkNonlinearity</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
@@ -1735,9 +1929,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">isNonlinear</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">problem</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">problem</span></div>
 
 
@@ -1781,9 +1973,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">isNonlinear</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">problem</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">problem</span></div>
 
 
@@ -1825,9 +2015,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">isNonlinear</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">problem</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">problem</span></div>
 
 
@@ -1869,9 +2057,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">isNonlinear</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">problem</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">problem</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">problem</span></div>
 
 
@@ -2345,9 +2531,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 
@@ -2387,9 +2571,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 
@@ -2420,9 +2602,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 
@@ -2453,9 +2633,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 
@@ -2486,9 +2664,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 
@@ -2527,9 +2703,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 
@@ -2563,9 +2737,7 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">meshLoader</span><span class="p">,</span>
             <span class="n">options</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="c1"># Set with original design vars and coordinates, in case they have changed</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">x0</span><span class="p">)</span>
-        <span class="n">constr</span><span class="o">.</span><span class="n">setNodes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">Xpts0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSystem</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">constr</span></div>
 
 

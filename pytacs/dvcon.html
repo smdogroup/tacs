@@ -454,6 +454,27 @@ options to the stdout on the root processor</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="tacs.constraints.DVConstraint.setDesignVarRange">
+<span class="sig-name descname"><span class="pre">setDesignVarRange</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">xlb</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">xub</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#tacs.constraints.DVConstraint.setDesignVarRange" title="Link to this definition">¶</a></dt>
+<dd><p>Set the lower/upper bounds reported for the design variables.</p>
+<p>This is called by pyTACS when it creates this object, so that the bounds
+reported here match the ones pyTACS computed. Querying the assembler
+directly is not equivalent: bounds supplied through
+<a class="reference internal" href="pytacs_module.html#tacs.pytacs.pyTACS.addGlobalDV" title="tacs.pytacs.pyTACS.addGlobalDV"><code class="xref py py-meth docutils literal notranslate"><span class="pre">pyTACS.addGlobalDV</span></code></a> are not
+stored in any element, and the auxiliary elements that consume load
+design variables report an unbounded range, so an assembler query would
+discard the user's bounds once auxiliary loads are attached.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>xlb</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- The design variable lower bound.</p></li>
+<li><p><strong>xub</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- The design variable upper bound.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="tacs.constraints.DVConstraint.setDesignVars">
 <span class="sig-name descname"><span class="pre">setDesignVars</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#tacs.constraints.DVConstraint.setDesignVars" title="Link to this definition">¶</a></dt>
 <dd><p>Update the design variables used by tacs.</p>
@@ -558,6 +579,7 @@ optimization</p>
 <li><a class="reference internal" href="#tacs.constraints.DVConstraint.printModifiedOptions"><code class="docutils literal notranslate"><span class="pre">DVConstraint.printModifiedOptions()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.constraints.DVConstraint.printOptions"><code class="docutils literal notranslate"><span class="pre">DVConstraint.printOptions()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.constraints.DVConstraint.setCoordName"><code class="docutils literal notranslate"><span class="pre">DVConstraint.setCoordName()</span></code></a></li>
+<li><a class="reference internal" href="#tacs.constraints.DVConstraint.setDesignVarRange"><code class="docutils literal notranslate"><span class="pre">DVConstraint.setDesignVarRange()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.constraints.DVConstraint.setDesignVars"><code class="docutils literal notranslate"><span class="pre">DVConstraint.setDesignVars()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.constraints.DVConstraint.setNodes"><code class="docutils literal notranslate"><span class="pre">DVConstraint.setNodes()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.constraints.DVConstraint.setOption"><code class="docutils literal notranslate"><span class="pre">DVConstraint.setOption()</span></code></a></li>

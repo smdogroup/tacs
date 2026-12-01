@@ -157,7 +157,11 @@ formatted comments in BDF file.</p></li>
 one component may contain multiple compatible element types.
 Example: ['CQUAD4', CTRIA3'].</p></li>
 <li><p><strong>globalDVs</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a>) -- Dictionary containing information about any
-global DVs that have been added.</p></li>
+global DVs that have been added. Each entry holds the DV's
+<code class="docutils literal notranslate"><span class="pre">num</span></code>, <code class="docutils literal notranslate"><span class="pre">value</span></code>, and bounds. For global DVs registered with an
+array-like value through <a class="reference internal" href="#tacs.pytacs.pyTACS.addGlobalDV" title="tacs.pytacs.pyTACS.addGlobalDV"><code class="xref py py-meth docutils literal notranslate"><span class="pre">pyTACS.addGlobalDV</span></code></a>,
+<code class="docutils literal notranslate"><span class="pre">num</span></code> and <code class="docutils literal notranslate"><span class="pre">value</span></code> are int and float arrays, respectively,
+rather than scalars.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
@@ -334,7 +338,7 @@ len(scaleList) = dvNum</p></li>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.pytacs.pyTACS.addGlobalDV">
-<span class="sig-name descname"><span class="pre">addGlobalDV</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">descript</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">value</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">lower</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">upper</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">scale</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/pytacs.html#pyTACS.addGlobalDV"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.pytacs.pyTACS.addGlobalDV" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addGlobalDV</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">descript</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">value</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">lower</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">upper</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">scale</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/pytacs.html#pyTACS.addGlobalDV"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.pytacs.pyTACS.addGlobalDV" title="Link to this definition">¶</a></dt>
 <dd><p>Add a global design variable that can affect multiple components.</p>
 <p>This function allows adding design variables that are not
 cleanly associated with a particular constitutive object. One
@@ -348,11 +352,22 @@ it.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>descript</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) -- A user-supplied string that can be used to retrieve the
 variable number and value elemCallBackFunction.</p></li>
-<li><p><strong>value</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) -- Initial value for variable.</p></li>
-<li><p><strong>lower</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) -- Lower bound. This may be None for unbounded</p></li>
-<li><p><strong>upper</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) -- Upper bound. This may be None for unbounded</p></li>
-<li><p><strong>scale</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) -- Scale factor for variable</p></li>
+<li><p><strong>value</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em> or </em><em>array-like</em>) -- Initial value for variable. If array-like, one design variable
+is created per entry, numbered consecutively.</p></li>
+<li><p><strong>lower</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em> or </em><em>array-like</em>) -- Lower bound. Scalars are broadcast to all entries.
+This may be None for unbounded</p></li>
+<li><p><strong>upper</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em> or </em><em>array-like</em>) -- Upper bound. Scalars are broadcast to all entries.
+This may be None for unbounded</p></li>
+<li><p><strong>scale</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em> or </em><em>array-like</em>) -- Scale factor for variable. Scalars are broadcast to all entries.</p></li>
 </ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The design variable number(s) assigned to the global design variable.
+An int if <cite>value</cite> was a scalar, an array of consecutive dv nums if
+<cite>value</cite> was array-like.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a> or <a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a>[<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a>]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -405,27 +420,30 @@ variable number and value elemCallBackFunction.</p></li>
 <dd><p>Get the total number of global DVs across all processors.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>globalDVs</strong> -- Dictionary holding global dv information.</p>
+<dd class="field-odd"><p><strong>numGlobalDVs</strong> -- Total number of global DVs (array-valued keys count once per entry).</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a></p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.pytacs.pyTACS.assignMassDV">
-<span class="sig-name descname"><span class="pre">assignMassDV</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">descript</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dvName</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'m'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/pytacs.html#pyTACS.assignMassDV"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.pytacs.pyTACS.assignMassDV" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">assignMassDV</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">descript</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eIDs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dvName</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'m'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">index</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/pytacs.html#pyTACS.assignMassDV"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.pytacs.pyTACS.assignMassDV" title="Link to this definition">¶</a></dt>
 <dd><p>Assign a global DV to a point mass element.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>descript</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) -- Global DV key to assign mass design variable to. If the key is does not exist,
-it will automatically be created and added to global DVs.</p></li>
+<li><p><strong>descript</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) -- Global DV key to assign mass design variable to. If the key does not exist,
+it will automatically be created and added to global DVs as a scalar DV.</p></li>
 <li><p><strong>eIDs</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>]</em>) -- Element IDs of concentrated mass to assign DV to (NASTRAN ordering)</p></li>
 <li><p><strong>dvName</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) -- Name of mass property to apply DV to.
 May be <cite>m</cite> for mass, <cite>I11</cite>, <cite>I22</cite>, <cite>I12</cite>, etc. for moment of inertia components.
 Defaults to <cite>m</cite> (mass).</p></li>
+<li><p><strong>index</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> or </em><em>None</em>) -- Entry of an array-valued global DV to assign as the mass DV.
+Required if <cite>descript</cite> refers to an array-valued global DV,
+must be None (default) for scalar global DVs.</p></li>
 </ul>
 </dd>
 </dl>

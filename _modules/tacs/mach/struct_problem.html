@@ -44,10 +44,12 @@
 <span class="c1"># =============================================================================</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">wraps</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">baseclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">StructProblem</span> <span class="k">as</span> <span class="n">BaseStructProblem</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sp</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">mpi4py</span><span class="w"> </span><span class="kn">import</span> <span class="n">MPI</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pyNastran.bdf</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pn</span>
 
@@ -82,6 +84,8 @@
         <span class="n">FEAAssembler</span><span class="p">,</span>
         <span class="n">DVGeo</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="n">loadFile</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">promotedGlobalDVs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">excludedDVs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Initialize the StructProblem.</span>
@@ -101,6 +105,34 @@
 <span class="sd">        loadFile : str, optional</span>
 <span class="sd">            Filename of the (static) external load file. Should be</span>
 <span class="sd">            generated from pyAerostructure.</span>
+
+<span class="sd">        promotedGlobalDVs : list of str or None, optional</span>
+<span class="sd">            Names of global DVs (registered via ``pyTACS.addGlobalDV``) that</span>
+<span class="sd">            should be promoted to the problem level.  Each promoted DV is</span>
+<span class="sd">            exposed to the optimizer as a separate scalar variable keyed</span>
+<span class="sd">            ``"{dvName}_{problemName}"`` so that multiple StructProblems can</span>
+<span class="sd">            carry independent values (e.g. fuel mass, load factor) without</span>
+<span class="sd">            key collisions.  All remaining DVs — element-level sizing</span>
+<span class="sd">            variables and any non-promoted global DVs — are grouped together</span>
+<span class="sd">            under ``self.varName`` (``"struct"``), the shared structural DV</span>
+<span class="sd">            block.</span>
+
+<span class="sd">            Pass ``None`` or ``[]`` (default) to promote nothing.</span>
+
+<span class="sd">        excludedDVs : list of str or None, optional</span>
+<span class="sd">            Design variable groups of this problem that are not variables of</span>
+<span class="sd">            the optimization, e.g. because they are held fixed.  Each entry is</span>
+<span class="sd">            either the name of a promoted global DV (as given in</span>
+<span class="sd">            ``promotedGlobalDVs``) or the name of the structural DV group</span>
+<span class="sd">            (``"struct"``).  Excluded groups are not registered by</span>
+<span class="sd">            :meth:`addVariablesPyOpt`, are left out of the sensitivities</span>
+<span class="sd">            returned by :meth:`evalFunctionsSens` and</span>
+<span class="sd">            :meth:`evalConstraintsSens` and of the constraint Jacobians</span>
+<span class="sd">            declared by :meth:`addConstraintsPyOpt`, and are not returned by</span>
+<span class="sd">            :meth:`getVarNames`.  Their values can still be set through</span>
+<span class="sd">            :meth:`setDesignVars`.</span>
+
+<span class="sd">            Pass ``None`` or ``[]`` (default) to exclude nothing.</span>
 <span class="sd">        """</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span> <span class="o">=</span> <span class="n">staticProblem</span>
@@ -110,6 +142,70 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">ptSetName</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">loadFile</span> <span class="o">=</span> <span class="n">loadFile</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">constraints</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">constraintsAddToPyOpt</span> <span class="o">=</span> <span class="p">[]</span>
+
+        <span class="c1"># Keep a copy of the original varName (used when forwarding calls to the</span>
+        <span class="c1"># underlying StaticProblem).</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">varName</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">varName</span>
+
+        <span class="c1"># --- Split the flat TACS DV vector into promoted DVs and structural DVs ---</span>
+        <span class="c1">#</span>
+        <span class="c1"># globalDVs is a dict of {dvName: {"num": int, "isMassDV": bool, ...}}</span>
+        <span class="c1"># where "num" is the index of that DV in the flat TACS design vector.</span>
+        <span class="c1">#</span>
+        <span class="c1"># promotedDVDict collects every global DV that should be promoted to</span>
+        <span class="c1"># the problem level.  Keys are namespaced as "{dvName}_{problemName}"</span>
+        <span class="c1"># so that multiple StructProblems can coexist in the same optimisation</span>
+        <span class="c1"># without key collisions.  This covers both classic mass DVs</span>
+        <span class="c1"># (isMassDV=True) and auxiliary DVs such as load-factor variables</span>
+        <span class="c1"># wired to addInertialLoad via accelVecDVNums.</span>
+        <span class="n">globalDVs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getGlobalDVs</span><span class="p">()</span>
+
+        <span class="n">namesToPromote</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">promotedGlobalDVs</span><span class="p">)</span> <span class="k">if</span> <span class="n">promotedGlobalDVs</span> <span class="k">else</span> <span class="p">[]</span>
+        <span class="n">invalid</span> <span class="o">=</span> <span class="p">[</span><span class="n">n</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">namesToPromote</span> <span class="k">if</span> <span class="n">n</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">globalDVs</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">invalid</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"The following names in promotedGlobalDVs are not registered "</span>
+                <span class="sa">f</span><span class="s2">"global DVs: </span><span class="si">{</span><span class="n">invalid</span><span class="si">}</span><span class="s2">. Available global DVs: </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">globalDVs</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">dvName</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">globalDVs</span><span class="p">[</span><span class="n">dvName</span><span class="p">]</span> <span class="k">for</span> <span class="n">dvName</span> <span class="ow">in</span> <span class="n">namesToPromote</span>
+        <span class="p">}</span>
+
+        <span class="c1"># excludedDVs holds the optimizer-level keys of the DV groups that are</span>
+        <span class="c1"># not variables of the optimization.</span>
+        <span class="n">namesToExclude</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">excludedDVs</span><span class="p">)</span> <span class="k">if</span> <span class="n">excludedDVs</span> <span class="k">else</span> <span class="p">[]</span>
+        <span class="n">invalid</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">n</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">namesToExclude</span> <span class="k">if</span> <span class="n">n</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">namesToPromote</span> <span class="ow">and</span> <span class="n">n</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">varName</span>
+        <span class="p">]</span>
+        <span class="k">if</span> <span class="n">invalid</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"The following names in excludedDVs are neither promoted global "</span>
+                <span class="sa">f</span><span class="s2">"DVs nor the structural DV group '</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="si">}</span><span class="s2">': </span><span class="si">{</span><span class="n">invalid</span><span class="si">}</span><span class="s2">. "</span>
+                <span class="sa">f</span><span class="s2">"Promoted global DVs: </span><span class="si">{</span><span class="n">namesToPromote</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">excludedDVs</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="n">n</span> <span class="k">if</span> <span class="n">n</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">varName</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">namesToExclude</span>
+        <span class="p">}</span>
+
+        <span class="c1"># structDVList holds the flat-vector indices of every DV that is NOT</span>
+        <span class="c1"># promoted.  Use set-subtraction so the result is correct regardless</span>
+        <span class="c1"># of how many DVs are promoted or where they sit in the flat vector.</span>
+        <span class="n">promoted_nums</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+        <span class="k">for</span> <span class="n">info</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+            <span class="n">promoted_nums</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">num</span><span class="p">)</span> <span class="k">for</span> <span class="n">num</span> <span class="ow">in</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">info</span><span class="p">[</span><span class="s2">"num"</span><span class="p">]))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">structDVList</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">i</span>
+            <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getTotalNumDesignVars</span><span class="p">())</span>
+            <span class="k">if</span> <span class="n">i</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">promoted_nums</span>
+        <span class="p">]</span>
+
+        <span class="c1"># Override the StaticProblem's varName with an internal key that will</span>
+        <span class="c1"># never collide with any optimizer-visible key.  The flat sensitivity</span>
+        <span class="c1"># vector returned under this key is later remapped by</span>
+        <span class="c1"># convertDesignVecToDict into the correct promoted/struct split.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">setVarName</span><span class="p">(</span><span class="sa">f</span><span class="s2">"_</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="si">}</span><span class="s2">_flat"</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">solveFailed</span> <span class="o">=</span> <span class="kc">False</span>
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">assembler</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">assembler</span><span class="p">:</span>
@@ -371,20 +467,171 @@
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_matVecSolve</span><span class="p">[:]</span> <span class="o">=</span> <span class="n">value</span>
 
-<div class="viewcode-block" id="StructProblem.getVarName">
-<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.getVarName">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">getVarName</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_convertDesignDictToVec</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dvDict</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
-<span class="sd">        Get name for the design variables in pyOpt. Only needed</span>
+<span class="sd">        Assemble the flat TACS design vector from the split optimizer dictionary.</span>
+
+<span class="sd">        The optimizer sees two groups of variables:</span>
+
+<span class="sd">        * One entry (scalar or array) per promoted global DV, keyed</span>
+<span class="sd">          ``"{dvName}_{problemName}"`` (e.g. ``"fuelMass_cruise"``).</span>
+<span class="sd">        * A single array of structural DVs, keyed ``self.varName``</span>
+<span class="sd">          (e.g. ``"struct"``).</span>
+
+<span class="sd">        This method writes each group back into the correct positions of the flat</span>
+<span class="sd">        TACS design vector so it can be forwarded to</span>
+<span class="sd">        :meth:`~tacs.problems.StaticProblem.setDesignVars`.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        dvDict : dict</span>
+<span class="sd">            Optimizer design variable dictionary.  May contain any subset of the</span>
+<span class="sd">            expected keys; missing keys leave the corresponding entries in the</span>
+<span class="sd">            returned vector unchanged.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        numpy.ndarray</span>
+<span class="sd">            Full flat TACS design variable vector with updated entries.</span>
+<span class="sd">        """</span>
+        <span class="c1"># Start from the current TACS DV values so that any keys absent from</span>
+        <span class="c1"># dvDict are left at their existing values rather than zeroed out.</span>
+        <span class="n">xnew</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">getDesignVars</span><span class="p">()</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">rank</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># Write each promoted DV into its reserved index (or indices).</span>
+            <span class="k">for</span> <span class="n">dvName</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">dvName</span> <span class="ow">in</span> <span class="n">dvDict</span><span class="p">:</span>
+                    <span class="n">xnew</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">][</span><span class="s2">"num"</span><span class="p">]]</span> <span class="o">=</span> <span class="n">dvDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">]</span>
+            <span class="c1"># Write the structural DV block into the remaining indices.</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">varName</span> <span class="ow">in</span> <span class="n">dvDict</span><span class="p">:</span>
+                <span class="n">xnew</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">structDVList</span><span class="p">]</span> <span class="o">=</span> <span class="n">dvDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">xnew</span>
+
+<div class="viewcode-block" id="StructProblem.convertDesignVecToDict">
+<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.convertDesignVecToDict">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">convertDesignVecToDict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dvVec</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Split the flat TACS design vector into the optimizer dictionary format.</span>
+
+<span class="sd">        This is the inverse of :meth:`_convertDesignDictToVec`.  The flat vector</span>
+<span class="sd">        is split into:</span>
+
+<span class="sd">        * One entry (scalar or array) per promoted global DV, keyed</span>
+<span class="sd">          ``"{dvName}_{problemName}"`` (e.g. ``"fuelMass_cruise"``).</span>
+<span class="sd">        * A single array of structural DVs, keyed ``self.varName``</span>
+<span class="sd">          (e.g. ``"struct"``).</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        dvVec : tacs.TACS.Vec or numpy.ndarray</span>
+<span class="sd">            Full flat TACS design variable vector to split.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        dict</span>
+<span class="sd">            Design variable dictionary suitable for passing to pyoptsparse.</span>
+<span class="sd">            Broadcast to all MPI ranks.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dvVec</span><span class="p">,</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">Vec</span><span class="p">):</span>
+            <span class="n">dvVec</span> <span class="o">=</span> <span class="n">dvVec</span><span class="o">.</span><span class="n">getArray</span><span class="p">()</span>
+
+        <span class="n">dvDict</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">rank</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># Extract each promoted DV from its reserved index (or indices).</span>
+            <span class="k">for</span> <span class="n">dvName</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="p">:</span>
+                <span class="n">dvDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">]</span> <span class="o">=</span> <span class="n">dvVec</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">][</span><span class="s2">"num"</span><span class="p">]]</span>
+            <span class="c1"># Extract the structural DV block from the remaining indices.</span>
+            <span class="n">dvDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">]</span> <span class="o">=</span> <span class="n">dvVec</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">structDVList</span><span class="p">]</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">bcast</span><span class="p">(</span><span class="n">dvDict</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="StructProblem.getStructDVName">
+<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.getStructDVName">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getStructDVName</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get the name of the structural design variable group in pyOpt, i.e.</span>
+<span class="sd">        the key of the structural DVs in the setDesignVars() dict. Only needed</span>
 <span class="sd">        if more than 1 pytacs object is used in an optimization</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        varName : str</span>
-<span class="sd">            Name of the design variables used in setDesignVars() dict.</span>
+<span class="sd">        structDVName : str</span>
+<span class="sd">            Name of the structural design variable group.</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">getVarName</span><span class="p">()</span></div>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">varName</span></div>
 
+
+<div class="viewcode-block" id="StructProblem.getVarName">
+<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.getVarName">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getVarName</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get the name of the structural design variable group in pyOpt.</span>
+
+<span class="sd">        .. deprecated:: 3.13</span>
+<span class="sd">            Use :meth:`getStructDVName` instead. This method will be removed</span>
+<span class="sd">            in v3.15.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        varName : str</span>
+<span class="sd">            Name of the structural design variable group.</span>
+<span class="sd">        """</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"StructProblem.getVarName is deprecated as of v3.13 and will be removed "</span>
+            <span class="s2">"in v3.15. Use getStructDVName instead."</span><span class="p">,</span>
+            <span class="ne">DeprecationWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">getStructDVName</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="StructProblem.getPromotedDVNames">
+<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.getPromotedDVNames">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getPromotedDVNames</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get the optimizer-level keys for all promoted global DVs.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        list of str</span>
+<span class="sd">            Keys of the form ``"{dvName}_{problemName}"`` for every DV that</span>
+<span class="sd">            was promoted to the problem level at construction time.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span></div>
+
+
+<div class="viewcode-block" id="StructProblem.getVarNames">
+<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.getVarNames">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getVarNames</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get the optimizer-level names of all design variable groups this</span>
+<span class="sd">        problem adds to an optimization, matching the ``getVarNames`` method of</span>
+<span class="sd">        the other MACH modules (e.g. pyGeo).</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        list of str</span>
+<span class="sd">            The promoted global DV keys (``"{dvName}_{problemName}"``), followed</span>
+<span class="sd">            by the structural DV group name (``self.varName``) if any</span>
+<span class="sd">            structural DVs remain after promotion.  Groups listed in</span>
+<span class="sd">            ``excludedDVs`` at construction are left out.</span>
+<span class="sd">        """</span>
+        <span class="n">varNames</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getPromotedDVNames</span><span class="p">()</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">structDVList</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">varNames</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">name</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">varNames</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">excludedDVs</span><span class="p">]</span></div>
+
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_convertDictToFloat</span><span class="p">(</span><span class="n">dvDict</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Convert every entry of a design variable dictionary to a real</span>
+<span class="sd">        float64 array (0d for scalar DVs), preserving its shape.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="n">dvKey</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">dvVal</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">dvKey</span><span class="p">,</span> <span class="n">dvVal</span> <span class="ow">in</span> <span class="n">dvDict</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+        <span class="p">}</span>
 
 <div class="viewcode-block" id="StructProblem.setDVGeo">
 <a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.setDVGeo">[docs]</a>
@@ -446,11 +693,20 @@
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
-<span class="sd">        x : dict</span>
+<span class="sd">        x : dict or numpy.ndarray or tacs.TACS.Vec</span>
 <span class="sd">            Dictionary of variables which may or may not contain the</span>
-<span class="sd">            design variable names this object needs</span>
+<span class="sd">            design variable names this object needs. A numpy array or</span>
+<span class="sd">            TACS Vec is taken to be the full TACS design variable vector.</span>
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">rank</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+            <span class="n">x</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_convertDesignDictToVec</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">Vec</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="s2">"setDesignVars must be called with a dict, numpy array or TACS Vec, "</span>
+                <span class="sa">f</span><span class="s2">"not </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">)</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">rank</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># All design variables are owned by the root proc</span>
             <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">setDesignVars</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
 
@@ -460,7 +716,7 @@
 
 <div class="viewcode-block" id="StructProblem.addConstraint">
 <a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.addConstraint">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">addConstraint</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">constr</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">addConstraint</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">constr</span><span class="p">,</span> <span class="n">addToPyOpt</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add pyTACS constraint object to StructProblem.</span>
 
@@ -468,6 +724,10 @@
 <span class="sd">        ----------</span>
 <span class="sd">        constr : tacs.constraints.TACSConstraint</span>
 <span class="sd">            pyTACS Constraint object</span>
+
+<span class="sd">        addToPyOpt : bool</span>
+<span class="sd">            Flag for whether to include constraint in pyOpt when calling `addConstraintsPyOpt`.</span>
+<span class="sd">            Defaults to `True`.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">assembler</span> <span class="o">!=</span> <span class="n">constr</span><span class="o">.</span><span class="n">assembler</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
@@ -475,29 +735,72 @@
                 <span class="s2">"were not created by same pyTACS assembler"</span>
             <span class="p">)</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">constraints</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span></div>
+        <span class="n">constr</span><span class="o">.</span><span class="n">setVarName</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">varName</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">constraints</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">constr</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">constraintsAddToPyOpt</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">addToPyOpt</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="StructProblem.addVariablesPyOpt">
 <a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.addVariablesPyOpt">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">addVariablesPyOpt</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">optProb</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
-<span class="sd">        Add the current set of variables to the optProb object.</span>
+<span class="sd">        Register structural and mass design variables with a pyoptsparse problem.</span>
+
+<span class="sd">        The flat TACS design vector is split into two groups (see class docstring):</span>
+
+<span class="sd">        * **Promoted DVs** — each registered as its own variable group named</span>
+<span class="sd">          ``"{dvName}_{problemName}"``.</span>
+<span class="sd">        * **Structural DVs** — registered as a single vector variable group named</span>
+<span class="sd">          ``self.varName`` (``"struct"``).  Skipped if the group already</span>
+<span class="sd">          exists in ``optProb`` (prevents duplicate registration when multiple</span>
+<span class="sd">          StructProblems share the same assembler).</span>
+
+<span class="sd">        Groups listed in ``excludedDVs`` when the StructProblem was created are</span>
+<span class="sd">        skipped.</span>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
-<span class="sd">        optProb : pyOpt_optimization class</span>
-<span class="sd">            Optimization problem definition to which variables are added</span>
+<span class="sd">        optProb : pyoptsparse.Optimization</span>
+<span class="sd">            Optimization problem to which variables are added.</span>
 <span class="sd">        """</span>
-        <span class="n">ndv</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getTotalNumDesignVars</span><span class="p">()</span>
-        <span class="n">dvName</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">getVarName</span><span class="p">()</span>
-        <span class="k">if</span> <span class="n">ndv</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">dvName</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">optProb</span><span class="o">.</span><span class="n">variables</span><span class="p">:</span>
-            <span class="n">value</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getOrigDesignVars</span><span class="p">()</span>
-            <span class="n">lb</span><span class="p">,</span> <span class="n">ub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getDesignVarRange</span><span class="p">()</span>
-            <span class="n">scale</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getDesignVarScales</span><span class="p">()</span>
+        <span class="c1"># Convert the flat TACS arrays into the split dict format so each group</span>
+        <span class="c1"># can be passed to addVarGroup with the correct bounds and scales.</span>
+        <span class="n">valueDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getOrigDesignVars</span><span class="p">()</span>
+        <span class="n">lbDict</span><span class="p">,</span> <span class="n">ubDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getDesignVarRange</span><span class="p">()</span>
+        <span class="n">scaleDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getDesignVarScales</span><span class="p">()</span>
 
+        <span class="c1"># Register each promoted DV as its own variable group so it can</span>
+        <span class="c1"># be identified and shared with other disciplines in a coupled optimisation.</span>
+        <span class="k">for</span> <span class="n">dvName</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">dvName</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">excludedDVs</span><span class="p">:</span>
+                <span class="n">optProb</span><span class="o">.</span><span class="n">addVarGroup</span><span class="p">(</span>
+                    <span class="n">dvName</span><span class="p">,</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">valueDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">])</span><span class="o">.</span><span class="n">size</span><span class="p">,</span>
+                    <span class="s2">"c"</span><span class="p">,</span>
+                    <span class="n">value</span><span class="o">=</span><span class="n">valueDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">],</span>
+                    <span class="n">lower</span><span class="o">=</span><span class="n">lbDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">],</span>
+                    <span class="n">upper</span><span class="o">=</span><span class="n">ubDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">],</span>
+                    <span class="n">scale</span><span class="o">=</span><span class="n">scaleDict</span><span class="p">[</span><span class="n">dvName</span><span class="p">],</span>
+                <span class="p">)</span>
+
+        <span class="c1"># Register the structural DV block only if it is non-empty, not excluded,</span>
+        <span class="c1"># and has not already been added (e.g. by a second StructProblem using the</span>
+        <span class="c1"># same assembler).</span>
+        <span class="n">ndv</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">valueDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">])</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">ndv</span> <span class="o">&gt;</span> <span class="mi">0</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">varName</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">excludedDVs</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">varName</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">optProb</span><span class="o">.</span><span class="n">variables</span>
+        <span class="p">):</span>
             <span class="n">optProb</span><span class="o">.</span><span class="n">addVarGroup</span><span class="p">(</span>
-                <span class="n">dvName</span><span class="p">,</span> <span class="n">ndv</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="n">value</span><span class="p">,</span> <span class="n">lower</span><span class="o">=</span><span class="n">lb</span><span class="p">,</span> <span class="n">upper</span><span class="o">=</span><span class="n">ub</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="n">scale</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">,</span>
+                <span class="n">ndv</span><span class="p">,</span>
+                <span class="s2">"c"</span><span class="p">,</span>
+                <span class="n">value</span><span class="o">=</span><span class="n">valueDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">],</span>
+                <span class="n">lower</span><span class="o">=</span><span class="n">lbDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">],</span>
+                <span class="n">upper</span><span class="o">=</span><span class="n">ubDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">],</span>
+                <span class="n">scale</span><span class="o">=</span><span class="n">scaleDict</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">varName</span><span class="p">],</span>
             <span class="p">)</span></div>
 
 
@@ -507,8 +810,11 @@
         <span class="bp">self</span><span class="p">,</span> <span class="n">optProb</span><span class="p">,</span> <span class="n">nonLinear</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">excludeWRT</span><span class="o">=</span><span class="kc">None</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
-<span class="sd">        Add any linear constraints that were generated during setup to</span>
-<span class="sd">        the specified pyOpt problem.</span>
+<span class="sd">        Register structural constraints with a pyoptsparse problem.</span>
+
+<span class="sd">        Evaluates all attached constraints and their sensitivities once to</span>
+<span class="sd">        determine the sparsity pattern, then calls ``optProb.addConGroup`` for</span>
+<span class="sd">        each constraint that was added with ``addToPyOpt=True``.</span>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
@@ -530,18 +836,22 @@
         <span class="n">conSizes</span> <span class="o">=</span> <span class="p">{}</span>
         <span class="n">conBounds</span> <span class="o">=</span> <span class="p">{}</span>
         <span class="n">conIsLinear</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="n">conAddToPyOpt</span> <span class="o">=</span> <span class="p">{}</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">evalConstraints</span><span class="p">(</span><span class="n">fcon</span><span class="p">,</span> <span class="n">nonLinear</span><span class="o">=</span><span class="n">nonLinear</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="n">linear</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">evalConstraintsSens</span><span class="p">(</span><span class="n">fconSens</span><span class="p">,</span> <span class="n">nonLinear</span><span class="o">=</span><span class="n">nonLinear</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="n">linear</span><span class="p">)</span>
-        <span class="k">for</span> <span class="n">constr</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">constraints</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">constr</span><span class="p">,</span> <span class="n">addToPyOpt</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">constraints</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">constraintsAddToPyOpt</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span>
+        <span class="p">):</span>
             <span class="n">constr</span><span class="o">.</span><span class="n">getConstraintSizes</span><span class="p">(</span><span class="n">conSizes</span><span class="p">)</span>
             <span class="n">constr</span><span class="o">.</span><span class="n">getConstraintBounds</span><span class="p">(</span><span class="n">conBounds</span><span class="p">)</span>
             <span class="n">keys</span> <span class="o">=</span> <span class="n">constr</span><span class="o">.</span><span class="n">getConstraintKeys</span><span class="p">()</span>
             <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">keys</span><span class="p">:</span>
                 <span class="n">conIsLinear</span><span class="p">[</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">constr</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">constr</span><span class="o">.</span><span class="n">isLinear</span>
+                <span class="n">conAddToPyOpt</span><span class="p">[</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">constr</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">addToPyOpt</span>
 
         <span class="k">for</span> <span class="n">conName</span> <span class="ow">in</span> <span class="n">fcon</span><span class="p">:</span>
             <span class="n">nCon</span> <span class="o">=</span> <span class="n">conSizes</span><span class="p">[</span><span class="n">conName</span><span class="p">]</span>
-            <span class="k">if</span> <span class="n">nCon</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">conAddToPyOpt</span><span class="p">[</span><span class="n">conName</span><span class="p">]</span> <span class="ow">and</span> <span class="n">nCon</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
                 <span class="c1"># Save the nonlinear constraint name</span>
                 <span class="n">lb</span><span class="p">,</span> <span class="n">ub</span> <span class="o">=</span> <span class="n">conBounds</span><span class="p">[</span><span class="n">conName</span><span class="p">]</span>
 
@@ -557,6 +867,16 @@
                         <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">wrt</span><span class="p">:</span>
                             <span class="n">wrt</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
                             <span class="n">fconSens</span><span class="p">[</span><span class="n">conName</span><span class="p">]</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+
+                <span class="c1"># A promoted DV that the constraint does not depend on would</span>
+                <span class="c1"># only add an empty Jacobian block. The excluded DVs are</span>
+                <span class="c1"># already left out by evalConstraintsSens</span>
+                <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">wrt</span><span class="p">):</span>
+                    <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">promotedDVDict</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_isZeroJacBlock</span><span class="p">(</span>
+                        <span class="n">fconSens</span><span class="p">[</span><span class="n">conName</span><span class="p">][</span><span class="n">name</span><span class="p">],</span> <span class="n">conIsLinear</span><span class="p">[</span><span class="n">conName</span><span class="p">]</span>
+                    <span class="p">):</span>
+                        <span class="n">wrt</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+                        <span class="n">fconSens</span><span class="p">[</span><span class="n">conName</span><span class="p">]</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
 
                 <span class="n">optProb</span><span class="o">.</span><span class="n">addConGroup</span><span class="p">(</span>
                     <span class="n">conName</span><span class="p">,</span>
@@ -720,6 +1040,36 @@
                     <span class="n">constr</span><span class="o">.</span><span class="n">evalConstraints</span><span class="p">(</span><span class="n">fcon</span><span class="p">,</span> <span class="n">evalCons</span><span class="p">,</span> <span class="n">ignoreMissing</span><span class="p">)</span></div>
 
 
+    <span class="k">def</span><span class="w"> </span><span class="nf">_removeExcludedDVs</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">sensDict</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Remove the excluded DV groups from a dictionary of sensitivities.</span>
+
+<span class="sd">        The excluded groups are not variables of the optimization, and</span>
+<span class="sd">        pyoptsparse raises an error if the gradient of an objective has an</span>
+<span class="sd">        entry for a variable group it does not know.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="n">dvKey</span><span class="p">:</span> <span class="n">dvSens</span>
+            <span class="k">for</span> <span class="n">dvKey</span><span class="p">,</span> <span class="n">dvSens</span> <span class="ow">in</span> <span class="n">sensDict</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">dvKey</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">excludedDVs</span>
+        <span class="p">}</span>
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_isZeroJacBlock</span><span class="p">(</span><span class="n">jacBlock</span><span class="p">,</span> <span class="n">isLinear</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Check whether a constraint Jacobian block can never be nonzero.</span>
+
+<span class="sd">        Only the Jacobian of a linear constraint is fixed. A block of a</span>
+<span class="sd">        nonlinear constraint may just be zero at the initial design, and</span>
+<span class="sd">        pyoptsparse silently ignores any DV group missing from a constraint's</span>
+<span class="sd">        ``wrt``, so dropping it would lose its later sensitivities.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">isLinear</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span>
+        <span class="k">if</span> <span class="n">sp</span><span class="o">.</span><span class="n">sparse</span><span class="o">.</span><span class="n">issparse</span><span class="p">(</span><span class="n">jacBlock</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">jacBlock</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">()</span> <span class="o">==</span> <span class="mi">0</span>
+        <span class="k">return</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">jacBlock</span><span class="p">)</span>
+
 <div class="viewcode-block" id="StructProblem.evalFunctionsSens">
 <a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.evalFunctionsSens">[docs]</a>
     <span class="nd">@updateDVGeo</span>
@@ -759,7 +1109,16 @@
                     <span class="n">dIdx</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">DVGeo</span><span class="o">.</span><span class="n">totalSensitivity</span><span class="p">(</span>
                         <span class="n">dIdpt</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ptSetName</span><span class="p">,</span> <span class="n">comm</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="p">,</span> <span class="n">config</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span>
                     <span class="p">)</span>
-                    <span class="n">funcsSens</span><span class="p">[</span><span class="n">funcKey</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">dIdx</span><span class="p">)</span></div>
+                    <span class="n">funcsSens</span><span class="p">[</span><span class="n">funcKey</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">dIdx</span><span class="p">)</span>
+
+        <span class="c1"># Remap the flat sensitivity vector into the promoted/struct split.</span>
+        <span class="n">oldVarName</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">varName</span>
+        <span class="k">for</span> <span class="n">funcName</span> <span class="ow">in</span> <span class="n">evalFuncs</span><span class="p">:</span>
+            <span class="n">funcKey</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">funcName</span><span class="si">}</span><span class="s2">"</span>
+            <span class="k">if</span> <span class="n">oldVarName</span> <span class="ow">in</span> <span class="n">funcsSens</span><span class="p">[</span><span class="n">funcKey</span><span class="p">]:</span>
+                <span class="n">sens</span> <span class="o">=</span> <span class="n">funcsSens</span><span class="p">[</span><span class="n">funcKey</span><span class="p">]</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">oldVarName</span><span class="p">)</span>
+                <span class="n">newSens</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">sens</span><span class="p">)</span>
+                <span class="n">funcsSens</span><span class="p">[</span><span class="n">funcKey</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_removeExcludedDVs</span><span class="p">(</span><span class="n">newSens</span><span class="p">))</span></div>
 
 
 <div class="viewcode-block" id="StructProblem.evalConstraintsSens">
@@ -811,6 +1170,8 @@
                     <span class="c1"># Pop out the constraint sensitivities wrt TACS coords</span>
                     <span class="n">dIdpt</span> <span class="o">=</span> <span class="n">sens</span><span class="p">[</span><span class="n">conKey</span><span class="p">]</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">coordName</span><span class="p">)</span>
                     <span class="c1"># Check if the constraint sensitivities wrt TACS coords are zero on all procs</span>
+                    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dIdpt</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
+                        <span class="n">dIdpt</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">sparse</span><span class="o">.</span><span class="n">csr_matrix</span><span class="p">(</span><span class="n">dIdpt</span><span class="p">)</span>
                     <span class="n">total_nnz</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">allreduce</span><span class="p">(</span><span class="n">dIdpt</span><span class="o">.</span><span class="n">nnz</span><span class="p">,</span> <span class="n">op</span><span class="o">=</span><span class="n">MPI</span><span class="o">.</span><span class="n">SUM</span><span class="p">)</span>
                     <span class="k">if</span> <span class="n">total_nnz</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
                         <span class="c1"># if so, skip DVGeo sensitivities</span>
@@ -823,6 +1184,13 @@
                             <span class="n">dIdpt</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">ptSetName</span><span class="p">,</span> <span class="n">comm</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="p">,</span> <span class="n">config</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span>
                         <span class="p">)</span>
                     <span class="p">)</span>
+
+        <span class="n">oldVarName</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">varName</span>
+        <span class="k">for</span> <span class="n">conKey</span> <span class="ow">in</span> <span class="n">sens</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">oldVarName</span> <span class="ow">in</span> <span class="n">sens</span><span class="p">[</span><span class="n">conKey</span><span class="p">]:</span>
+                <span class="n">oldSens</span> <span class="o">=</span> <span class="n">sens</span><span class="p">[</span><span class="n">conKey</span><span class="p">]</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">oldVarName</span><span class="p">)</span>
+                <span class="n">newSens</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">oldSens</span><span class="p">)</span>
+                <span class="n">sens</span><span class="p">[</span><span class="n">conKey</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_removeExcludedDVs</span><span class="p">(</span><span class="n">newSens</span><span class="p">))</span>
 
         <span class="n">fconSens</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">sens</span><span class="p">)</span></div>
 
@@ -876,13 +1244,13 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        numpy.ndarray</span>
-<span class="sd">            Array containing all design variable values across all processors.</span>
+<span class="sd">        dict[numpy.ndarray]</span>
+<span class="sd">            dict containing all design variable values across all processors.</span>
 <span class="sd">        """</span>
-        <span class="n">local_dvs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getOrigDesignVars</span><span class="p">()</span>
-        <span class="n">all_local_dvs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">allgather</span><span class="p">(</span><span class="n">local_dvs</span><span class="p">)</span>
-        <span class="n">global_dvs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">all_local_dvs</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">global_dvs</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span></div>
+        <span class="n">localDVs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getOrigDesignVars</span><span class="p">()</span>
+        <span class="n">dvDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">localDVs</span><span class="p">)</span>
+        <span class="n">dvDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_convertDictToFloat</span><span class="p">(</span><span class="n">dvDict</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">dvDict</span></div>
 
 
 <div class="viewcode-block" id="StructProblem.getDesignVarRange">
@@ -894,15 +1262,15 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        tuple of numpy.ndarray</span>
+<span class="sd">        tuple of dict[numpy.ndarray]</span>
 <span class="sd">            Lower and upper bounds for the design variables.</span>
 <span class="sd">        """</span>
-        <span class="n">local_lb</span><span class="p">,</span> <span class="n">local_ub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getDesignVarRange</span><span class="p">()</span>
-        <span class="n">all_lb</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">allgather</span><span class="p">(</span><span class="n">local_lb</span><span class="p">)</span>
-        <span class="n">global_lbs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">all_lb</span><span class="p">)</span>
-        <span class="n">all_ub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">allgather</span><span class="p">(</span><span class="n">local_ub</span><span class="p">)</span>
-        <span class="n">global_ubs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">all_ub</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">global_lbs</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">),</span> <span class="n">global_ubs</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span></div>
+        <span class="n">localLB</span><span class="p">,</span> <span class="n">localUB</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">getDesignVarRange</span><span class="p">()</span>
+        <span class="n">lbDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">localLB</span><span class="p">)</span>
+        <span class="n">ubDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">localUB</span><span class="p">)</span>
+        <span class="n">lbDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_convertDictToFloat</span><span class="p">(</span><span class="n">lbDict</span><span class="p">)</span>
+        <span class="n">ubDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_convertDictToFloat</span><span class="p">(</span><span class="n">ubDict</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">lbDict</span><span class="p">,</span> <span class="n">ubDict</span></div>
 
 
 <div class="viewcode-block" id="StructProblem.getDesignVarScales">
@@ -918,7 +1286,9 @@
 <span class="sd">        numpy.ndarray</span>
 <span class="sd">            Scaling values for design variables.</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">scaleList</span><span class="p">)</span></div>
+        <span class="n">scaleDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">scaleList</span><span class="p">))</span>
+        <span class="n">scaleDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_convertDictToFloat</span><span class="p">(</span><span class="n">scaleDict</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">scaleDict</span></div>
 
 
 <div class="viewcode-block" id="StructProblem.getNumDesignVars">
@@ -1262,7 +1632,7 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        tacs.TACS.Vec</span>
+<span class="sd">        numpy.ndarray</span>
 <span class="sd">            Derivative vector with respect to structural design variables.</span>
 <span class="sd">        """</span>
         <span class="n">dIdXdv</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">createDesignVec</span><span class="p">()</span>
@@ -1297,7 +1667,6 @@
 <span class="sd">        numpy.ndarray</span>
 <span class="sd">            Transpose matrix-vector product result.</span>
 <span class="sd">        """</span>
-        <span class="c1"># The old way (for testing purposes)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_matVecRHS</span><span class="o">.</span><span class="n">zeroEntries</span><span class="p">()</span>
         <span class="n">svList</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">createVec</span><span class="p">()</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">evalFuncs</span><span class="p">]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">addSVSens</span><span class="p">(</span><span class="n">evalFuncs</span><span class="p">,</span> <span class="n">svList</span><span class="p">)</span>
@@ -1332,14 +1701,15 @@
 <span class="sd">        dict</span>
 <span class="sd">            Dictionary containing transpose matrix-vector product results.</span>
 <span class="sd">        """</span>
-        <span class="c1"># # The old way (for testing purposes)</span>
         <span class="n">prodDV</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">createDesignVec</span><span class="p">(</span><span class="n">asBVec</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">evalFuncs</span><span class="p">:</span>
             <span class="n">f_mangled</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">name</span> <span class="o">+</span> <span class="s2">"_</span><span class="si">%s</span><span class="s2">"</span> <span class="o">%</span> <span class="n">f</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">addDVSens</span><span class="p">([</span><span class="n">f</span><span class="p">],</span> <span class="p">[</span><span class="n">prodDV</span><span class="p">],</span> <span class="n">scale</span><span class="o">=</span><span class="n">vecT</span><span class="p">[</span><span class="n">f_mangled</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span>
 
         <span class="c1"># Convert result back into a dictionary</span>
-        <span class="n">prodDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">prodDV</span><span class="o">.</span><span class="n">getArray</span><span class="p">())</span>
+        <span class="n">prodDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_removeExcludedDVs</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">prodDV</span><span class="o">.</span><span class="n">getArray</span><span class="p">())</span>
+        <span class="p">)</span>
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">DVGeo</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">prodXpt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">createNodeVec</span><span class="p">(</span><span class="n">asBVec</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -1572,7 +1942,9 @@
             <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_matVecSolve</span><span class="p">],</span> <span class="p">[</span><span class="n">dvProd</span><span class="p">],</span> <span class="n">scale</span><span class="o">=</span><span class="mf">1.0</span>
         <span class="p">)</span>
         <span class="c1"># Convert result back into a dictionary</span>
-        <span class="n">prodDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">dvProd</span><span class="o">.</span><span class="n">getArray</span><span class="p">())</span>
+        <span class="n">prodDict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_removeExcludedDVs</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">convertDesignVecToDict</span><span class="p">(</span><span class="n">dvProd</span><span class="o">.</span><span class="n">getArray</span><span class="p">())</span>
+        <span class="p">)</span>
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">DVGeo</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">xptProd</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">FEAAssembler</span><span class="o">.</span><span class="n">createNodeVec</span><span class="p">(</span><span class="n">asBVec</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -1586,31 +1958,6 @@
             <span class="n">prodDict</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">xdot</span><span class="p">)</span>
 
         <span class="k">return</span> <span class="n">prodDict</span></div>
-
-
-<div class="viewcode-block" id="StructProblem.convertDesignVecToDict">
-<a class="viewcode-back" href="../../../mach/mach.html#tacs.mach.struct_problem.StructProblem.convertDesignVecToDict">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">convertDesignVecToDict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dvVec</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">"""</span>
-<span class="sd">        Convert a design vector to a dictionary format.</span>
-
-<span class="sd">        Parameters</span>
-<span class="sd">        ----------</span>
-<span class="sd">        dvVec : tacs.TACS.Vec or numpy.ndarray</span>
-<span class="sd">            Design vector to convert.</span>
-
-<span class="sd">        Returns</span>
-<span class="sd">        -------</span>
-<span class="sd">        dict</span>
-<span class="sd">            Dictionary containing the design vector with variable name as key.</span>
-<span class="sd">        """</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dvVec</span><span class="p">,</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">Vec</span><span class="p">):</span>
-            <span class="n">dvVec</span> <span class="o">=</span> <span class="n">dvVec</span><span class="o">.</span><span class="n">getArray</span><span class="p">()</span>
-
-        <span class="n">dvVals</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">comm</span><span class="o">.</span><span class="n">bcast</span><span class="p">(</span><span class="n">dvVec</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-        <span class="n">dvDict</span> <span class="o">=</span> <span class="p">{</span><span class="bp">self</span><span class="o">.</span><span class="n">staticProblem</span><span class="o">.</span><span class="n">getVarName</span><span class="p">():</span> <span class="n">dvVals</span><span class="p">}</span>
-
-        <span class="k">return</span> <span class="n">dvDict</span></div>
 
 
 <div class="viewcode-block" id="StructProblem.writeSolution">

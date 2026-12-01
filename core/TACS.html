@@ -420,6 +420,24 @@ results in undefined behaviour.</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="TACS.Assembler.getGlobalDVIndices">
+<span class="sig-name descname"><span class="pre">getGlobalDVIndices</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Assembler.getGlobalDVIndices" title="Link to this definition">¶</a></dt>
+<dd><p>Retrieve the global DV indices previously registered via setGlobalDVIndices().</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><dl class="simple">
+<dt>1-D integer array of registered global DV indices.</dt><dd><p>Empty array if setGlobalDVIndices was never called.</p>
+</dd>
+</dl>
+</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="TACS.Assembler.getInitConditions">
 <span class="sig-name descname"><span class="pre">getInitConditions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">vec</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dvec</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ddvec</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Assembler.getInitConditions" title="Link to this definition">¶</a></dt>
 <dd><p>Retrieve the initial conditions</p>
@@ -534,12 +552,36 @@ scale: scaling factor to apply to the BC values</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="TACS.Assembler.setDesignNodeMap">
+<span class="sig-name descname"><span class="pre">setDesignNodeMap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">designVarsPerNode</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nmap</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Assembler.setDesignNodeMap" title="Link to this definition">¶</a></dt>
+<dd><p>Set the design variable mapping.</p>
+<p>Must be called before initialize(). Indicates the number of
+design variables per node and optionally the NodeMap describing
+ownership of design variable nodes across processes.</p>
+<p>The auxiliary load elements (pressure, traction, inertial and
+centrifugal forces) use one value per design variable. With more than
+one design variable per node, a load element with a single design
+variable gets the first value of its block, and its sensitivity goes
+into the first value. Load elements with several design variables are
+not supported with more than one design variable per node.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>designVarsPerNode</strong> -- Number of design variables per design node.</p></li>
+<li><p><strong>nmap</strong> -- TACSNodeMap describing the design variable distribution
+(optional, defaults to None).</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="TACS.Assembler.setDesignVars">
 <span class="sig-name descname"><span class="pre">setDesignVars</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Assembler.setDesignVars" title="Link to this definition">¶</a></dt>
 <dd><p>Set the design variables.</p>
 <p>The design variable values provided must be the same on all
-processes for consistency. This call however, is not
-collective.</p>
+processes for consistency. This call is collective: every
+process must make it.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -552,6 +594,20 @@ collective.</p>
 <dt class="sig sig-object py" id="TACS.Assembler.setElements">
 <span class="sig-name descname"><span class="pre">setElements</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">elements</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Assembler.setElements" title="Link to this definition">¶</a></dt>
 <dd><p>Set the elements in to TACSAssembler</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="TACS.Assembler.setGlobalDVIndices">
+<span class="sig-name descname"><span class="pre">setGlobalDVIndices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dv_nums</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Assembler.setGlobalDVIndices" title="Link to this definition">¶</a></dt>
+<dd><p>Register global design variable indices that must be available on all
+MPI ranks, regardless of which elements reference them.</p>
+<p>Must be called before initialize(). Typically used for DVs attached to
+auxiliary elements (e.g. gravity loads) that are added after initialize().</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>dv_nums</strong> -- 1-D integer array of global DV indices.</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py method">
@@ -754,6 +810,21 @@ object.</p>
 <dt class="sig sig-object py" id="TACS.Creator.setGlobalConnectivity">
 <span class="sig-name descname"><span class="pre">setGlobalConnectivity</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">num_nodes</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">node_ptr</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">node_conn</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">id_nums</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Creator.setGlobalConnectivity" title="Link to this definition">¶</a></dt>
 <dd><p>Set the connectivity and the element id numbers</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="TACS.Creator.setGlobalDVIndices">
+<span class="sig-name descname"><span class="pre">setGlobalDVIndices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dv_nums</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#TACS.Creator.setGlobalDVIndices" title="Link to this definition">¶</a></dt>
+<dd><p>Register global design variable indices that must be available on all
+MPI ranks, regardless of which elements reference them.</p>
+<p>Call before createTACS(). Typically used for design variables that are
+attached to auxiliary elements (e.g. gravity loads) added after
+TACSAssembler.initialize().</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>dv_nums</strong> -- 1-D integer array of global DV indices.</p>
+</dd>
+</dl>
 </dd></dl>
 
 </dd></dl>
@@ -1012,6 +1083,7 @@ be slow and need to be in serial mode only</p>
 <li><a class="reference internal" href="#TACS.Assembler.getElementData"><code class="docutils literal notranslate"><span class="pre">Assembler.getElementData()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.getElementNodes"><code class="docutils literal notranslate"><span class="pre">Assembler.getElementNodes()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.getElements"><code class="docutils literal notranslate"><span class="pre">Assembler.getElements()</span></code></a></li>
+<li><a class="reference internal" href="#TACS.Assembler.getGlobalDVIndices"><code class="docutils literal notranslate"><span class="pre">Assembler.getGlobalDVIndices()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.getInitConditions"><code class="docutils literal notranslate"><span class="pre">Assembler.getInitConditions()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.getMPIComm"><code class="docutils literal notranslate"><span class="pre">Assembler.getMPIComm()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.getNodes"><code class="docutils literal notranslate"><span class="pre">Assembler.getNodes()</span></code></a></li>
@@ -1030,9 +1102,11 @@ be slow and need to be in serial mode only</p>
 <li><a class="reference internal" href="#TACS.Assembler.setBCValuesFromVec"><code class="docutils literal notranslate"><span class="pre">Assembler.setBCValuesFromVec()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setBCs"><code class="docutils literal notranslate"><span class="pre">Assembler.setBCs()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setDependentNodes"><code class="docutils literal notranslate"><span class="pre">Assembler.setDependentNodes()</span></code></a></li>
+<li><a class="reference internal" href="#TACS.Assembler.setDesignNodeMap"><code class="docutils literal notranslate"><span class="pre">Assembler.setDesignNodeMap()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setDesignVars"><code class="docutils literal notranslate"><span class="pre">Assembler.setDesignVars()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setElementConnectivity"><code class="docutils literal notranslate"><span class="pre">Assembler.setElementConnectivity()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setElements"><code class="docutils literal notranslate"><span class="pre">Assembler.setElements()</span></code></a></li>
+<li><a class="reference internal" href="#TACS.Assembler.setGlobalDVIndices"><code class="docutils literal notranslate"><span class="pre">Assembler.setGlobalDVIndices()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setInitConditions"><code class="docutils literal notranslate"><span class="pre">Assembler.setInitConditions()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setNodes"><code class="docutils literal notranslate"><span class="pre">Assembler.setNodes()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Assembler.setNumThreads"><code class="docutils literal notranslate"><span class="pre">Assembler.setNumThreads()</span></code></a></li>
@@ -1069,6 +1143,7 @@ be slow and need to be in serial mode only</p>
 <li><a class="reference internal" href="#TACS.Creator.setBoundaryConditions"><code class="docutils literal notranslate"><span class="pre">Creator.setBoundaryConditions()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Creator.setElements"><code class="docutils literal notranslate"><span class="pre">Creator.setElements()</span></code></a></li>
 <li><a class="reference internal" href="#TACS.Creator.setGlobalConnectivity"><code class="docutils literal notranslate"><span class="pre">Creator.setGlobalConnectivity()</span></code></a></li>
+<li><a class="reference internal" href="#TACS.Creator.setGlobalDVIndices"><code class="docutils literal notranslate"><span class="pre">Creator.setGlobalDVIndices()</span></code></a></li>
 </ul>
 </li>
 </ul>

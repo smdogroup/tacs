@@ -117,7 +117,7 @@
 <h2>StructProblem Class<a class="headerlink" href="#structproblem-class" title="Link to this heading">¶</a></h2>
 <dl class="py class">
 <dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem">
-<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">tacs.mach.struct_problem.</span></span><span class="sig-name descname"><span class="pre">StructProblem</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">staticProblem</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">FEAAssembler</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">DVGeo</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">loadFile</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem" title="Link to this definition">¶</a></dt>
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">tacs.mach.struct_problem.</span></span><span class="sig-name descname"><span class="pre">StructProblem</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">staticProblem</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">FEAAssembler</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">DVGeo</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">loadFile</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">promotedGlobalDVs</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">excludedDVs</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem" title="Link to this definition">¶</a></dt>
 <dd><p>MACH StructProblem wrapper for pyTACS StaticProblem class</p>
 <p>Initialize the StructProblem.</p>
 <dl class="field-list simple">
@@ -129,6 +129,30 @@
 If None, no geometric design variables will be used.</p></li>
 <li><p><strong>loadFile</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>, </em><em>optional</em>) -- Filename of the (static) external load file. Should be
 generated from pyAerostructure.</p></li>
+<li><p><strong>promotedGlobalDVs</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> or </em><em>None</em><em>, </em><em>optional</em>) -- <p>Names of global DVs (registered via <code class="docutils literal notranslate"><span class="pre">pyTACS.addGlobalDV</span></code>) that
+should be promoted to the problem level.  Each promoted DV is
+exposed to the optimizer as a separate scalar variable keyed
+<code class="docutils literal notranslate"><span class="pre">&quot;{dvName}_{problemName}&quot;</span></code> so that multiple StructProblems can
+carry independent values (e.g. fuel mass, load factor) without
+key collisions.  All remaining DVs — element-level sizing
+variables and any non-promoted global DVs — are grouped together
+under <code class="docutils literal notranslate"><span class="pre">self.varName</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;struct&quot;</span></code>), the shared structural DV
+block.</p>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">None</span></code> or <code class="docutils literal notranslate"><span class="pre">[]</span></code> (default) to promote nothing.</p>
+</p></li>
+<li><p><strong>excludedDVs</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> or </em><em>None</em><em>, </em><em>optional</em>) -- <p>Design variable groups of this problem that are not variables of
+the optimization, e.g. because they are held fixed.  Each entry is
+either the name of a promoted global DV (as given in
+<code class="docutils literal notranslate"><span class="pre">promotedGlobalDVs</span></code>) or the name of the structural DV group
+(<code class="docutils literal notranslate"><span class="pre">&quot;struct&quot;</span></code>).  Excluded groups are not registered by
+<a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.addVariablesPyOpt" title="tacs.mach.struct_problem.StructProblem.addVariablesPyOpt"><code class="xref py py-meth docutils literal notranslate"><span class="pre">addVariablesPyOpt()</span></code></a>, are left out of the sensitivities
+returned by <a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.evalFunctionsSens" title="tacs.mach.struct_problem.StructProblem.evalFunctionsSens"><code class="xref py py-meth docutils literal notranslate"><span class="pre">evalFunctionsSens()</span></code></a> and
+<a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.evalConstraintsSens" title="tacs.mach.struct_problem.StructProblem.evalConstraintsSens"><code class="xref py py-meth docutils literal notranslate"><span class="pre">evalConstraintsSens()</span></code></a> and of the constraint Jacobians
+declared by <a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.addConstraintsPyOpt" title="tacs.mach.struct_problem.StructProblem.addConstraintsPyOpt"><code class="xref py py-meth docutils literal notranslate"><span class="pre">addConstraintsPyOpt()</span></code></a>, and are not returned by
+<a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getVarNames" title="tacs.mach.struct_problem.StructProblem.getVarNames"><code class="xref py py-meth docutils literal notranslate"><span class="pre">getVarNames()</span></code></a>.  Their values can still be set through
+<a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.setDesignVars" title="tacs.mach.struct_problem.StructProblem.setDesignVars"><code class="xref py py-meth docutils literal notranslate"><span class="pre">setDesignVars()</span></code></a>.</p>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">None</span></code> or <code class="docutils literal notranslate"><span class="pre">[]</span></code> (default) to exclude nothing.</p>
+</p></li>
 </ul>
 </dd>
 </dl>
@@ -278,16 +302,95 @@ vector.</p>
 </dd></dl>
 
 <dl class="py method">
-<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.getVarName">
-<span class="sig-name descname"><span class="pre">getVarName</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.getVarName"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.getVarName" title="Link to this definition">¶</a></dt>
-<dd><p>Get name for the design variables in pyOpt. Only needed
+<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.convertDesignVecToDict">
+<span class="sig-name descname"><span class="pre">convertDesignVecToDict</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dvVec</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.convertDesignVecToDict"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.convertDesignVecToDict" title="Link to this definition">¶</a></dt>
+<dd><p>Split the flat TACS design vector into the optimizer dictionary format.</p>
+<p>This is the inverse of <code class="xref py py-meth docutils literal notranslate"><span class="pre">_convertDesignDictToVec()</span></code>.  The flat vector
+is split into:</p>
+<ul class="simple">
+<li><p>One entry (scalar or array) per promoted global DV, keyed
+<code class="docutils literal notranslate"><span class="pre">&quot;{dvName}_{problemName}&quot;</span></code> (e.g. <code class="docutils literal notranslate"><span class="pre">&quot;fuelMass_cruise&quot;</span></code>).</p></li>
+<li><p>A single array of structural DVs, keyed <code class="docutils literal notranslate"><span class="pre">self.varName</span></code>
+(e.g. <code class="docutils literal notranslate"><span class="pre">&quot;struct&quot;</span></code>).</p></li>
+</ul>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>dvVec</strong> (<em>tacs.TACS.Vec</em><em> or </em><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- Full flat TACS design variable vector to split.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Design variable dictionary suitable for passing to pyoptsparse.
+Broadcast to all MPI ranks.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.getStructDVName">
+<span class="sig-name descname"><span class="pre">getStructDVName</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.getStructDVName"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.getStructDVName" title="Link to this definition">¶</a></dt>
+<dd><p>Get the name of the structural design variable group in pyOpt, i.e.
+the key of the structural DVs in the setDesignVars() dict. Only needed
 if more than 1 pytacs object is used in an optimization</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>varName</strong> -- Name of the design variables used in setDesignVars() dict.</p>
+<dd class="field-odd"><p><strong>structDVName</strong> -- Name of the structural design variable group.</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
 <dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.getVarName">
+<span class="sig-name descname"><span class="pre">getVarName</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.getVarName"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.getVarName" title="Link to this definition">¶</a></dt>
+<dd><p>Get the name of the structural design variable group in pyOpt.</p>
+<div class="deprecated">
+<p><span class="versionmodified deprecated">Deprecated since version 3.13: </span>Use <a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getStructDVName" title="tacs.mach.struct_problem.StructProblem.getStructDVName"><code class="xref py py-meth docutils literal notranslate"><span class="pre">getStructDVName()</span></code></a> instead. This method will be removed
+in v3.15.</p>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>varName</strong> -- Name of the structural design variable group.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.getPromotedDVNames">
+<span class="sig-name descname"><span class="pre">getPromotedDVNames</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.getPromotedDVNames"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.getPromotedDVNames" title="Link to this definition">¶</a></dt>
+<dd><p>Get the optimizer-level keys for all promoted global DVs.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Keys of the form <code class="docutils literal notranslate"><span class="pre">&quot;{dvName}_{problemName}&quot;</span></code> for every DV that
+was promoted to the problem level at construction time.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)">list</a> of <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.getVarNames">
+<span class="sig-name descname"><span class="pre">getVarNames</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.getVarNames"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.getVarNames" title="Link to this definition">¶</a></dt>
+<dd><p>Get the optimizer-level names of all design variable groups this
+problem adds to an optimization, matching the <code class="docutils literal notranslate"><span class="pre">getVarNames</span></code> method of
+the other MACH modules (e.g. pyGeo).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>The promoted global DV keys (<code class="docutils literal notranslate"><span class="pre">&quot;{dvName}_{problemName}&quot;</span></code>), followed
+by the structural DV group name (<code class="docutils literal notranslate"><span class="pre">self.varName</span></code>) if any
+structural DVs remain after promotion.  Groups listed in
+<code class="docutils literal notranslate"><span class="pre">excludedDVs</span></code> at construction are left out.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)">list</a> of <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -335,19 +438,24 @@ Useful for DVGeometryMulti, specifying FFD projection tolerances, etc</p></li>
 <dd><p>Set the variables in the x-dict for this object.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a>) -- Dictionary of variables which may or may not contain the
-design variable names this object needs</p>
+<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a><em> or </em><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>tacs.TACS.Vec</em>) -- Dictionary of variables which may or may not contain the
+design variable names this object needs. A numpy array or
+TACS Vec is taken to be the full TACS design variable vector.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.addConstraint">
-<span class="sig-name descname"><span class="pre">addConstraint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">constr</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.addConstraint"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.addConstraint" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">addConstraint</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">constr</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">addToPyOpt</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.addConstraint"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.addConstraint" title="Link to this definition">¶</a></dt>
 <dd><p>Add pyTACS constraint object to StructProblem.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>constr</strong> (<em>tacs.constraints.TACSConstraint</em>) -- pyTACS Constraint object</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>constr</strong> (<em>tacs.constraints.TACSConstraint</em>) -- pyTACS Constraint object</p></li>
+<li><p><strong>addToPyOpt</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) -- Flag for whether to include constraint in pyOpt when calling <cite>addConstraintsPyOpt</cite>.
+Defaults to <cite>True</cite>.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>
@@ -355,10 +463,21 @@ design variable names this object needs</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.addVariablesPyOpt">
 <span class="sig-name descname"><span class="pre">addVariablesPyOpt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">optProb</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.addVariablesPyOpt"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.addVariablesPyOpt" title="Link to this definition">¶</a></dt>
-<dd><p>Add the current set of variables to the optProb object.</p>
+<dd><p>Register structural and mass design variables with a pyoptsparse problem.</p>
+<p>The flat TACS design vector is split into two groups (see class docstring):</p>
+<ul class="simple">
+<li><p><strong>Promoted DVs</strong> — each registered as its own variable group named
+<code class="docutils literal notranslate"><span class="pre">&quot;{dvName}_{problemName}&quot;</span></code>.</p></li>
+<li><p><strong>Structural DVs</strong> — registered as a single vector variable group named
+<code class="docutils literal notranslate"><span class="pre">self.varName</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;struct&quot;</span></code>).  Skipped if the group already
+exists in <code class="docutils literal notranslate"><span class="pre">optProb</span></code> (prevents duplicate registration when multiple
+StructProblems share the same assembler).</p></li>
+</ul>
+<p>Groups listed in <code class="docutils literal notranslate"><span class="pre">excludedDVs</span></code> when the StructProblem was created are
+skipped.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>optProb</strong> (<em>pyOpt_optimization class</em>) -- Optimization problem definition to which variables are added</p>
+<dd class="field-odd"><p><strong>optProb</strong> (<em>pyoptsparse.Optimization</em>) -- Optimization problem to which variables are added.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -366,12 +485,14 @@ design variable names this object needs</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.addConstraintsPyOpt">
 <span class="sig-name descname"><span class="pre">addConstraintsPyOpt</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">optProb</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nonLinear</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">linear</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">excludeWRT</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.addConstraintsPyOpt"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.addConstraintsPyOpt" title="Link to this definition">¶</a></dt>
-<dd><p>Add any linear constraints that were generated during setup to
-the specified pyOpt problem.</p>
+<dd><p>Register structural constraints with a pyoptsparse problem.</p>
+<p>Evaluates all attached constraints and their sensitivities once to
+determine the sparsity pattern, then calls <code class="docutils literal notranslate"><span class="pre">optProb.addConGroup</span></code> for
+each constraint that was added with <code class="docutils literal notranslate"><span class="pre">addToPyOpt=True</span></code>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>optProb</strong> (<a class="reference external" href="https://mdolab-pyoptsparse.readthedocs-hosted.com/en/latest/api/optimization.html#pyoptsparse.pyOpt_optimization.Optimization" title="(in pyOptSparse v2.17.1.dev2+ge781f385e)"><code class="xref py py-class docutils literal notranslate"><span class="pre">Optimization</span></code></a> instance) -- Optimization problem object to add constraints to</p></li>
+<li><p><strong>optProb</strong> (<a class="reference external" href="https://mdolab-pyoptsparse.readthedocs-hosted.com/en/latest/api/optimization.html#pyoptsparse.pyOpt_optimization.Optimization" title="(in pyOptSparse v2.17.2.dev2+g59a3b1f54)"><code class="xref py py-class docutils literal notranslate"><span class="pre">Optimization</span></code></a> instance) -- Optimization problem object to add constraints to</p></li>
 <li><p><strong>nonLinear</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) -- Flag to include non-linear constraints.</p></li>
 <li><p><strong>linear</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) -- Flag to include linear constraints.</p></li>
 <li><p><strong>excludeWRT</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>, </em><em>optional</em>) -- Additional DV names to remove from the <code class="docutils literal notranslate"><span class="pre">wrt</span></code> list for every
@@ -531,10 +652,10 @@ respect to all design variables and node locations are computed.</p>
 variables added to TACS at time of initialization.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p>Array containing all design variable values across all processors.</p>
+<dd class="field-odd"><p>dict containing all design variable values across all processors.</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a>[<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a>]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -549,7 +670,7 @@ in the form needed by pyoptsparse.</p>
 <dd class="field-odd"><p>Lower and upper bounds for the design variables.</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a> of <a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a> of <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a>[<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a>]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -830,7 +951,7 @@ with respect to all structural design variables.</p>
 <dd class="field-even"><p>Derivative vector with respect to structural design variables.</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p>tacs.TACS.Vec</p>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -1009,23 +1130,6 @@ returned as a dict of numpy arrays.</p>
 </dd></dl>
 
 <dl class="py method">
-<dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.convertDesignVecToDict">
-<span class="sig-name descname"><span class="pre">convertDesignVecToDict</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dvVec</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.convertDesignVecToDict"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.convertDesignVecToDict" title="Link to this definition">¶</a></dt>
-<dd><p>Convert a design vector to a dictionary format.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>dvVec</strong> (<em>tacs.TACS.Vec</em><em> or </em><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- Design vector to convert.</p>
-</dd>
-<dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Dictionary containing the design vector with variable name as key.</p>
-</dd>
-<dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py method">
 <dt class="sig sig-object py" id="tacs.mach.struct_problem.StructProblem.writeSolution">
 <span class="sig-name descname"><span class="pre">writeSolution</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">outputDir</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">baseName</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">number</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/mach/struct_problem.html#StructProblem.writeSolution"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.mach.struct_problem.StructProblem.writeSolution" title="Link to this definition">¶</a></dt>
 <dd><p>This is a generic shell function that writes the output
@@ -1114,7 +1218,11 @@ This is typically used to read in loads saved from an aerostructural run.</p>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.dIdu"><code class="docutils literal notranslate"><span class="pre">StructProblem.dIdu</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.matVecRHS"><code class="docutils literal notranslate"><span class="pre">StructProblem.matVecRHS</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.matVecSolve"><code class="docutils literal notranslate"><span class="pre">StructProblem.matVecSolve</span></code></a></li>
+<li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.convertDesignVecToDict"><code class="docutils literal notranslate"><span class="pre">StructProblem.convertDesignVecToDict()</span></code></a></li>
+<li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getStructDVName"><code class="docutils literal notranslate"><span class="pre">StructProblem.getStructDVName()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getVarName"><code class="docutils literal notranslate"><span class="pre">StructProblem.getVarName()</span></code></a></li>
+<li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getPromotedDVNames"><code class="docutils literal notranslate"><span class="pre">StructProblem.getPromotedDVNames()</span></code></a></li>
+<li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getVarNames"><code class="docutils literal notranslate"><span class="pre">StructProblem.getVarNames()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.setDVGeo"><code class="docutils literal notranslate"><span class="pre">StructProblem.setDVGeo()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getDVGeo"><code class="docutils literal notranslate"><span class="pre">StructProblem.getDVGeo()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.setDesignVars"><code class="docutils literal notranslate"><span class="pre">StructProblem.setDesignVars()</span></code></a></li>
@@ -1161,7 +1269,6 @@ This is typically used to read in loads saved from an aerostructural run.</p>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getdRdXptPhi"><code class="docutils literal notranslate"><span class="pre">StructProblem.getdRdXptPhi()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getdRdXdvPhi"><code class="docutils literal notranslate"><span class="pre">StructProblem.getdRdXdvPhi()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.getdRdXdvTransProd"><code class="docutils literal notranslate"><span class="pre">StructProblem.getdRdXdvTransProd()</span></code></a></li>
-<li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.convertDesignVecToDict"><code class="docutils literal notranslate"><span class="pre">StructProblem.convertDesignVecToDict()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.writeSolution"><code class="docutils literal notranslate"><span class="pre">StructProblem.writeSolution()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.writeExternalForceFile"><code class="docutils literal notranslate"><span class="pre">StructProblem.writeExternalForceFile()</span></code></a></li>
 <li><a class="reference internal" href="#tacs.mach.struct_problem.StructProblem.readExternalForceFile"><code class="docutils literal notranslate"><span class="pre">StructProblem.readExternalForceFile()</span></code></a></li>
