@@ -510,7 +510,13 @@ class TransientProblem(TACSProblem):
         self._addLoadToRHS(self.F[timeIndex], Fapplied)
 
     def addTractionToComponents(
-        self, timeStep, compIDs, tractions, timeStage=None, faceIndex=0
+        self,
+        timeStep,
+        compIDs,
+        tractions,
+        timeStage=None,
+        faceIndex=0,
+        tractionDVNums=None,
     ):
         """
         This method is used to add a *FIXED TOTAL TRACTION* on one or more
@@ -537,6 +543,15 @@ class TransientProblem(TACSProblem):
         faceIndex : int
             Indicates which face (side) of element to apply traction to.
             Note: not required for certain elements (i.e. shells)
+
+        tractionDVNums : numpy.ndarray or None
+            Optional 1d or 2d array of global design variable numbers controlling
+            each entry of the traction vector. Use negative values for components
+            that should not be treated as design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -549,7 +564,7 @@ class TransientProblem(TACSProblem):
             timeIndex = timeStep * self.numStages + timeStage
 
         self._addTractionToComponents(
-            self.auxElems[timeIndex], compIDs, tractions, faceIndex
+            self.auxElems[timeIndex], compIDs, tractions, faceIndex, tractionDVNums
         )
 
     def addTractionToElements(
@@ -560,6 +575,7 @@ class TransientProblem(TACSProblem):
         timeStage=None,
         faceIndex=0,
         nastranOrdering=False,
+        tractionDVNums=None,
     ):
         """
         This method is used to add a fixed traction to the
@@ -590,6 +606,15 @@ class TransientProblem(TACSProblem):
         nastranOrdering : bool
             Flag signaling whether elemIDs are in TACS (default)
             or NASTRAN ordering
+
+        tractionDVNums : numpy.ndarray or None
+            Optional 1d or 2d array of global design variable numbers controlling
+            each entry of the traction vector. Use negative values for components
+            that should not be treated as design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -602,11 +627,22 @@ class TransientProblem(TACSProblem):
             timeIndex = timeStep * self.numStages + timeStage
 
         self._addTractionToElements(
-            self.auxElems[timeIndex], elemIDs, tractions, faceIndex, nastranOrdering
+            self.auxElems[timeIndex],
+            elemIDs,
+            tractions,
+            faceIndex,
+            nastranOrdering,
+            tractionDVNums,
         )
 
     def addPressureToComponents(
-        self, timeStep, compIDs, pressures, timeStage=None, faceIndex=0
+        self,
+        timeStep,
+        compIDs,
+        pressures,
+        timeStage=None,
+        faceIndex=0,
+        pressureDVNums=None,
     ):
         """
         This method is used to add a *FIXED TOTAL PRESSURE* on one or more
@@ -634,6 +670,15 @@ class TransientProblem(TACSProblem):
         faceIndex : int
             Indicates which face (side) of element to apply pressure to.
             Note: not required for certain elements (i.e. shells)
+
+        pressureDVNums : int or array_like length 1 or elemIDs
+            Global design variable number(s) controlling the pressure magnitude for each element.
+            Must be registered via pyTACS.addGlobalDV before problem initialization.
+            Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -646,7 +691,7 @@ class TransientProblem(TACSProblem):
             timeIndex = timeStep * self.numStages + timeStage
 
         self._addPressureToComponents(
-            self.auxElems[timeIndex], compIDs, pressures, faceIndex
+            self.auxElems[timeIndex], compIDs, pressures, faceIndex, pressureDVNums
         )
 
     def addPressureToElements(
@@ -657,6 +702,7 @@ class TransientProblem(TACSProblem):
         timeStage=None,
         faceIndex=0,
         nastranOrdering=False,
+        pressureDVNums=None,
     ):
         """
         This method is used to add a fixed presure to the
@@ -687,6 +733,15 @@ class TransientProblem(TACSProblem):
         nastranOrdering : bool
             Flag signaling whether elemIDs are in TACS (default)
             or NASTRAN ordering
+
+        pressureDVNums : int or array_like length 1 or elemIDs
+            Global design variable number(s) controlling the pressure magnitude for each element.
+            Must be registered via pyTACS.addGlobalDV before problem initialization.
+            Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -699,10 +754,22 @@ class TransientProblem(TACSProblem):
             timeIndex = timeStep * self.numStages + timeStage
 
         self._addPressureToElements(
-            self.auxElems[timeIndex], elemIDs, pressures, faceIndex, nastranOrdering
+            self.auxElems[timeIndex],
+            elemIDs,
+            pressures,
+            faceIndex,
+            nastranOrdering,
+            pressureDVNums,
         )
 
-    def addInertialLoad(self, timeStep, inertiaVector, timeStage=None):
+    def addInertialLoad(
+        self,
+        timeStep,
+        accelVec=None,
+        timeStage=None,
+        accelVecDVNums=None,
+        inertiaVector=None,
+    ):
         """
         This method is used to add a fixed inertial load at a specified time step
         due to a uniform acceleration over the entire model.
@@ -713,14 +780,31 @@ class TransientProblem(TACSProblem):
         timeStep : int
             Time step index to apply load to.
 
-        inertiaVector : numpy.ndarray
+        accelVec : numpy.ndarray
             Acceleration vector used to define inertial load.
 
         timeStage : int or None
             Time stage index to apply load to. Default is None, which is applicable only for
             multi-step methods like BDF. For multi-stage methods like DIRK, this index must
             be specified.
+
+        accelVecDVNums : numpy.ndarray or None
+            Optional array of global design variable numbers (length must match
+            accelVec) controlling each entry of the acceleration vector. Use negative values
+            for components that should not be treated as design variables.
+            The dv num array returned by an array-valued
+            :meth:`pyTACS.addGlobalDV <tacs.pytacs.pyTACS.addGlobalDV>` call
+            can be passed directly.
+            The design variable is the acceleration component value itself, not a scale factor
+            on ``accelVec``. Each value in ``accelVec`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
+
+        inertiaVector : numpy.ndarray or None
+            .. deprecated:: 3.13
+                Use ``accelVec`` instead. This argument will be removed in v3.15.
         """
+        accelVec = self._resolveDeprecatedAccelVec(accelVec, inertiaVector)
         timeIndex = 0
         if self.numStages is None:
             timeIndex = timeStep
@@ -731,9 +815,17 @@ class TransientProblem(TACSProblem):
             )
             timeIndex = timeStep * self.numStages + timeStage
 
-        self._addInertialLoad(self.auxElems[timeIndex], inertiaVector)
+        self._addInertialLoad(self.auxElems[timeIndex], accelVec, accelVecDVNums)
 
-    def addCentrifugalLoad(self, timeStep, omegaVector, rotCenter, timeStage=None):
+    def addCentrifugalLoad(
+        self,
+        timeStep,
+        omegaVector,
+        rotCenter,
+        timeStage=None,
+        omegaDVNums=None,
+        rotCenterDVNums=None,
+    ):
         """
         This method is used to add a fixed centrifugal load at at specified time step
         due to a uniform rotational velocity over the entire model.
@@ -754,6 +846,27 @@ class TransientProblem(TACSProblem):
             Time stage index to apply load to. Default is None, which is applicable only for
             multi-step methods like BDF. For multi-stage methods like DIRK, this index must
             be specified.
+
+        omegaDVNums : numpy.ndarray or None
+            Optional array of global design variable numbers (length must match
+            omegaVector) controlling each entry of the rotational velocity vector.
+            Use negative values for components that should not be treated as design variables.
+            The dv num array returned by an array-valued
+            :meth:`pyTACS.addGlobalDV <tacs.pytacs.pyTACS.addGlobalDV>` call
+            can be passed directly.
+            The design variable is the rotational velocity component value itself, not a scale factor
+            on ``omegaVector``. Each value in ``omegaVector`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
+
+        rotCenterDVNums : numpy.ndarray or None
+            Optional array of global design variable numbers (length must match
+            rotCenter) controlling each entry of the rotation center location.
+            Use negative values for components that should not be treated as design variables.
+            The design variable is the rotation center coordinate value itself, not a scale factor
+            on ``rotCenter``. Each value in ``rotCenter`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
         timeIndex = 0
         if self.numStages is None:
@@ -765,7 +878,13 @@ class TransientProblem(TACSProblem):
             )
             timeIndex = timeStep * self.numStages + timeStage
 
-        self._addCentrifugalLoad(self.auxElems[timeIndex], omegaVector, rotCenter)
+        self._addCentrifugalLoad(
+            self.auxElems[timeIndex],
+            omegaVector,
+            rotCenter,
+            omegaDVNums=omegaDVNums,
+            rotCenterDVNums=rotCenterDVNums,
+        )
 
     def addLoadFromBDF(self, timeStep, loadID, timeStage=None, scale=1.0):
         """
@@ -842,6 +961,11 @@ class TransientProblem(TACSProblem):
         c2 = self.getOption("RBEArtificialStiffness")
         tacs.elements.RBE2.setScalingParameters(c1, c2)
         tacs.elements.RBE3.setScalingParameters(c1, c2)
+        # Update design variables on all auxiliary elements. This problem holds
+        # one auxiliary element object per time step, so the single object
+        # attached to the assembler cannot be relied on here. The loop over
+        # elements itself is done in the C++ layer.
+        self._updateAuxElemDesignVars()
 
     def solve(self):
         """
