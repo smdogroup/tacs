@@ -18,6 +18,8 @@
 
 #include "TACSAssembler.h"
 
+#include <algorithm>
+
 #include "TACSElementVerification.h"
 #include "TacsUtilities.h"
 
@@ -160,6 +162,8 @@ TACSAssembler::TACSAssembler(MPI_Comm _tacs_comm, int _varsPerNode,
   designNodeMap = NULL;
   designExtDist = NULL;
   designDepNodes = NULL;
+  numGlobalDVs = 0;
+  globalDVNums = NULL;
 
   // Set the local element data to NULL
   elementData = NULL;
@@ -280,6 +284,9 @@ TACSAssembler::~TACSAssembler() {
   }
   if (elementSensIData) {
     delete[] elementSensIData;
+  }
+  if (globalDVNums) {
+    delete[] globalDVNums;
   }
 
   // Delete initial condition vectors
@@ -987,6 +994,51 @@ void TACSAssembler::setAuxElements(TACSAuxElements *auxElems) {
                  aux[k].elem->getNumVariables()) {
         fprintf(stderr, "[%d] Auxiliary element sizes do not match\n", mpiRank);
       }
+    }
+  }
+
+  // Make sure the design variable buffers can hold the auxiliary element
+  // design variables
+  resizeAuxDVBuffers();
+}
+
+/**
+  Make sure the element design variable buffers are large enough for the
+  auxiliary elements.
+
+  Elements can be added to the auxiliary element object after it has been
+  attached with setAuxElements(), and an auxiliary element can have more
+  design variables than any regular element. Every function that reads the
+  auxiliary element design variables through elementSensData/elementSensIData
+  must call this first, before it takes a pointer to those buffers.
+*/
+void TACSAssembler::resizeAuxDVBuffers() {
+  if (!auxElements) {
+    return;
+  }
+
+  // Find the maximum number of design variables of any auxiliary element
+  TACSAuxElem *aux = NULL;
+  int naux = auxElements->getAuxElements(&aux);
+  int maxDVs = maxElementDesignVars;
+  for (int k = 0; k < naux; k++) {
+    int numDVs = aux[k].elem->getDesignVarNums(aux[k].num, 0, NULL);
+    if (numDVs > maxDVs) {
+      maxDVs = numDVs;
+    }
+  }
+
+  if (maxDVs > maxElementDesignVars) {
+    maxElementDesignVars = maxDVs;
+
+    // If the buffers have already been allocated, reallocate them at the new
+    // size. Otherwise initialize() allocates them using the updated maximum.
+    if (elementSensData && elementSensIData) {
+      delete[] elementSensData;
+      delete[] elementSensIData;
+      elementSensData =
+          new TacsScalar[designVarsPerNode * maxElementDesignVars];
+      elementSensIData = new int[maxElementDesignVars];
     }
   }
 }
@@ -2612,13 +2664,23 @@ int TACSAssembler::initialize() {
   elementIData = new int[idataSize];
 
   // Allocate memory for the design variable data
+  resizeAuxDVBuffers();
   elementSensData = new TacsScalar[designVarsPerNode * maxElementDesignVars];
   elementSensIData = new int[maxElementDesignVars];
 
   // Create the design variable node mapping
   if (!designNodeMap) {
-    // Get the number of design variables
+    // Get the number of design variables from element scan
     int numDVs = getNumDesignVars();
+
+    // Extend to cover any global DV indices not referenced by regular elements
+    // (e.g. DVs that will only be used by aux elements added after
+    // initialize())
+    for (int i = 0; i < numGlobalDVs; i++) {
+      if (globalDVNums[i] + 1 > numDVs) {
+        numDVs = globalDVNums[i] + 1;
+      }
+    }
 
     if (mpiRank > 0) {
       numDVs = 0;
@@ -2672,6 +2734,13 @@ int TACSAssembler::initialize() {
       }
     }
 
+    // Count Python-level global DV indices not locally owned
+    for (int i = 0; i < numGlobalDVs; i++) {
+      if (globalDVNums[i] < lower || globalDVNums[i] >= upper) {
+        dvLen++;
+      }
+    }
+
     // Allocate space for absolutely everything!
     int *allDVs = new int[dvLen];
 
@@ -2708,6 +2777,14 @@ int TACSAssembler::initialize() {
           allDVs[dvLen] = dep_conn[j];
           dvLen++;
         }
+      }
+    }
+
+    // Add any global DV indices not locally owned
+    for (int i = 0; i < numGlobalDVs; i++) {
+      if (globalDVNums[i] < lower || globalDVNums[i] >= upper) {
+        allDVs[dvLen] = globalDVNums[i];
+        dvLen++;
       }
     }
 
@@ -3063,6 +3140,45 @@ void TACSAssembler::setDesignNodeMap(int _designVarsPerNode,
 }
 
 /**
+  Store the global DV indices that must be distributed to all procs.
+
+  These indices are appended to the external DV distribution during
+  initialize(), ensuring that aux elements added after initialize() can
+  always access them via dvs->getValues().
+
+  @param n Number of global DV indices
+  @param dvNums Array of global DV indices (length n)
+*/
+void TACSAssembler::setGlobalDVIndices(int n, const int *dvNums) {
+  if (meshInitializedFlag) {
+    fprintf(stderr,
+            "[%d] Cannot call setGlobalDVIndices() after initialize()\n",
+            mpiRank);
+    return;
+  }
+  delete[] globalDVNums;
+  numGlobalDVs = n;
+  globalDVNums = new int[n];
+  std::copy_n(dvNums, n, globalDVNums);
+}
+
+/**
+  Retrieve the global DV indices previously registered via setGlobalDVIndices().
+
+  Sets *dvNums to point to the internal array (do not free or modify).
+
+  @param dvNums Output pointer to the internal array of global DV indices
+  @return The number of global DV indices (same as n passed to
+  setGlobalDVIndices)
+*/
+int TACSAssembler::getGlobalDVIndices(const int **dvNums) {
+  if (dvNums) {
+    *dvNums = globalDVNums;
+  }
+  return numGlobalDVs;
+}
+
+/**
   Set the dependent design variable information
 
   @param numDepDesignVars The number of dependent design variables
@@ -3150,6 +3266,7 @@ int TACSAssembler::getNumDesignVars() {
     return range[mpiRank];
   } else if (elementSensIData) {
     // Get the design variables from the elements on this process
+    resizeAuxDVBuffers();
     const int maxDVs = maxElementDesignVars;
     int *dvNums = elementSensIData;
 
@@ -3206,6 +3323,7 @@ int TACSAssembler::getNumDesignVars() {
 */
 void TACSAssembler::getDesignVars(TACSBVec *dvs) {
   // Get the design variables from the elements on this process
+  resizeAuxDVBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   int *dvNums = elementSensIData;
@@ -3244,25 +3362,28 @@ void TACSAssembler::setDesignVars(TACSBVec *dvs) {
   dvs->beginDistributeValues();
   dvs->endDistributeValues();
 
-  // Get the design variables from the elements on this process
+  // Set the design variables in the auxiliary elements. The values were
+  // distributed above, so this does not distribute them again. Do not call
+  // auxElements->setDesignVars here: it is collective, and ranks without an
+  // auxiliary element object would skip it.
+  if (auxElements) {
+    auxElements->setDistributedDesignVars(dvs);
+  }
+
+  // Set the design variables in the elements on this process
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   int *dvNums = elementSensIData;
-
-  // Get the design variables from the auxiliary elements
-  if (auxElements) {
-    TACSAuxElem *aux = NULL;
-    int naux = auxElements->getAuxElements(&aux);
-    for (int i = 0; i < naux; i++) {
-      int numDVs = aux[i].elem->getDesignVarNums(aux[i].num, maxDVs, dvNums);
-      dvs->getValues(numDVs, dvNums, dvVals);
-      aux[i].elem->setDesignVars(aux[i].num, maxDVs, dvVals);
-    }
-  }
-
   for (int i = 0; i < numElements; i++) {
     int numDVs = elements[i]->getDesignVarNums(i, maxDVs, dvNums);
-    dvs->getValues(numDVs, dvNums, dvVals);
+    const int fail = dvs->getValues(numDVs, dvNums, dvVals);
+    if (fail != 0) {
+      fprintf(stderr,
+              "[%d] Element %d uses a design variable that is not in the "
+              "external design variable list of this rank\n",
+              mpiRank, i);
+      continue;
+    }
     elements[i]->setDesignVars(i, numDVs, dvVals);
   }
 }
@@ -3279,6 +3400,7 @@ void TACSAssembler::setDesignVars(TACSBVec *dvs) {
 */
 void TACSAssembler::getDesignVarRange(TACSBVec *lb, TACSBVec *ub) {
   // Get the design variables from the elements on this process
+  resizeAuxDVBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *dvVals = elementSensData;
   TacsScalar *ubVals = new TacsScalar[designVarsPerNode * maxDVs];
@@ -4363,7 +4485,7 @@ void TACSAssembler::assembleJacobian(TacsScalar alpha, TacsScalar beta,
 
       // Compute and add the contributions to the Jacobian
       memset(elemRes, 0, nvars * sizeof(TacsScalar));
-      memset(elemMat, 0, nvars * nvars * sizeof(TacsScalar));
+      memset(elemMat, 0, sizeof(TacsScalar) * nvars * nvars);
       elements[i]->addJacobian(i, time, alpha, beta, gamma, elemXpts, vars,
                                dvars, ddvars, elemRes, elemMat);
 
@@ -4567,7 +4689,7 @@ void TACSAssembler::assembleMatCombo(ElementMatrixType matTypes[],
           aux_count++;
         }
       } else {
-        memset(auxElemMat, 0, maxNVar * maxNVar * sizeof(TacsScalar));
+        memset(auxElemMat, 0, sizeof(TacsScalar) * maxNVar * maxNVar);
         while (aux_count < naux && aux[aux_count].num == i) {
           aux[aux_count].elem->getMatType(matTypes[j], i, time, elemXpts, vars,
                                           auxElemMat);
@@ -4801,7 +4923,7 @@ void TACSAssembler::addDVSens(TacsScalar coef, int numFuncs,
               elements[elemNum]->getDesignVarNums(elemNum, maxDVs, dvNums);
 
           // Evaluate the element-wise sensitivity of the function
-          memset(fdvSens, 0, numDVs * designVarsPerNode * sizeof(TacsScalar));
+          memset(fdvSens, 0, sizeof(TacsScalar) * numDVs * designVarsPerNode);
           funcs[k]->addElementDVSens(elemNum, elements[elemNum], time, coef,
                                      elemXpts, vars, dvars, ddvars, maxDVs,
                                      fdvSens);
@@ -4825,7 +4947,7 @@ void TACSAssembler::addDVSens(TacsScalar coef, int numFuncs,
               elements[elemNum]->getDesignVarNums(elemNum, maxDVs, dvNums);
 
           // Evaluate the element-wise sensitivity of the function
-          memset(fdvSens, 0, numDVs * designVarsPerNode * sizeof(TacsScalar));
+          memset(fdvSens, 0, sizeof(TacsScalar) * numDVs * designVarsPerNode);
           funcs[k]->addElementDVSens(elemNum, elements[elemNum], time, coef,
                                      elemXpts, vars, dvars, ddvars, maxDVs,
                                      fdvSens);
@@ -5054,6 +5176,7 @@ void TACSAssembler::addAdjointResProducts(TacsScalar scale, int numAdjoints,
                   NULL, NULL, NULL);
 
   // Get the design variables from the elements on this process
+  resizeAuxDVBuffers();
   const int maxDVs = maxElementDesignVars;
   TacsScalar *fdvSens = elementSensData;
   int *dvNums = elementSensIData;
@@ -5080,7 +5203,7 @@ void TACSAssembler::addAdjointResProducts(TacsScalar scale, int numAdjoints,
 
     // Get the adjoint variables
     for (int k = 0; k < numAdjoints; k++) {
-      memset(fdvSens, 0, numDVs * designVarsPerNode * sizeof(TacsScalar));
+      memset(fdvSens, 0, sizeof(TacsScalar) * numDVs * designVarsPerNode);
 
       // Get the element adjoint vector
       adjoint[k]->getValues(len, nodes, elemAdjoint);
@@ -5100,7 +5223,7 @@ void TACSAssembler::addAdjointResProducts(TacsScalar scale, int numAdjoints,
 
         // Get the adjoint variables
         for (int k = 0; k < numAdjoints; k++) {
-          memset(fdvSens, 0, numDVs * designVarsPerNode * sizeof(TacsScalar));
+          memset(fdvSens, 0, sizeof(TacsScalar) * numDVs * designVarsPerNode);
 
           // Get the element adjoint vector
           adjoint[k]->getValues(len, nodes, elemAdjoint);
@@ -5257,7 +5380,7 @@ void TACSAssembler::addMatDVSensInnerProduct(TacsScalar scale,
 
     // Get the design variables for this element
     int numDVs = elements[i]->getDesignVarNums(i, maxDVs, dvNums);
-    memset(fdvSens, 0, numDVs * designVarsPerNode * sizeof(TacsScalar));
+    memset(fdvSens, 0, sizeof(TacsScalar) * numDVs * designVarsPerNode);
 
     // Add the contribution to the design variable vector
     elements[i]->addMatDVSensInnerProduct(matType, i, time, scale, elemPsi,
@@ -5449,7 +5572,7 @@ void TACSAssembler::addJacobianVecProduct(TacsScalar scale, TacsScalar alpha,
     int nvars = elements[i]->getNumVariables();
 
     // Compute and add the contributions to the Jacobian
-    memset(elemMat, 0, nvars * nvars * sizeof(TacsScalar));
+    memset(elemMat, 0, sizeof(TacsScalar) * nvars * nvars);
     elements[i]->addJacobian(i, time, alpha, beta, gamma, elemXpts, vars, dvars,
                              ddvars, yvars, elemMat);
 
@@ -6057,7 +6180,7 @@ void TACSAssembler::getElementOutputData(ElementType elem_type, int write_flag,
     len += elements[i]->getNumNodes();
   }
   TacsScalar *data = new TacsScalar[len * nvals];
-  memset(data, 0, len * nvals * sizeof(TacsScalar));
+  memset(data, 0, sizeof(TacsScalar) * len * nvals);
 
   // Retrieve pointers to temporary storage
   TacsScalar *elemXpts, *vars, *dvars, *ddvars;

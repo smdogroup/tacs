@@ -191,20 +191,26 @@ class TACSBeamElement : public TACSElement {
     return con->getDesignVarRange(elemIndex, dvLen, lb, ub);
   }
 
-  TACSElement *createElementTraction(int faceIndex, const TacsScalar t[]) {
-    return new TACSBeamTraction<vars_per_node, quadrature, basis>(t);
+  int getNumTractionComponents() { return 3; }
+
+  TACSElement *createElementTraction(int faceIndex, const TacsScalar t[],
+                                     const int *tracDVNums = NULL) {
+    return new TACSBeamTraction<vars_per_node, quadrature, basis>(t, 1,
+                                                                  tracDVNums);
   }
 
-  TACSElement *createElementInertialForce(const TacsScalar inertiaVec[]) {
+  TACSElement *createElementInertialForce(const TacsScalar accelVec[],
+                                          const int *accelVecDVNums = NULL) {
     return new TACSBeamInertialForce<vars_per_node, quadrature, basis>(
-        transform, con, inertiaVec);
+        transform, con, accelVec, accelVecDVNums);
   }
 
-  TACSElement *createElementCentrifugalForce(const TacsScalar omegaVec[],
-                                             const TacsScalar rotCenter[],
-                                             const bool first_order = false) {
+  TACSElement *createElementCentrifugalForce(
+      const TacsScalar omegaVec[], const TacsScalar rotCenter[],
+      const bool first_order = false, const int *omegaDVNums = NULL,
+      const int *rotCenterDVNums = NULL) {
     return new TACSBeamCentrifugalForce<vars_per_node, quadrature, basis>(
-        transform, con, omegaVec, rotCenter);
+        transform, con, omegaVec, rotCenter, omegaDVNums, rotCenterDVNums);
   }
 
   void computeEnergies(int elemIndex, double time, const TacsScalar Xpts[],
@@ -680,8 +686,8 @@ void TACSBeamElement<quadrature, basis, director, model>::getMatType(
     ElementMatrixType matType, int elemIndex, double time,
     const TacsScalar Xpts[], const TacsScalar vars[], TacsScalar mat[]) {
   memset(mat, 0,
-         vars_per_node * num_nodes * vars_per_node * num_nodes *
-             sizeof(TacsScalar));
+         sizeof(TacsScalar) * vars_per_node * num_nodes * vars_per_node *
+             num_nodes);
   TacsScalar alpha, beta, gamma;
   alpha = beta = gamma = 0.0;
   // Set alpha or gamma based on if this is a stiffness or mass matrix
@@ -695,7 +701,7 @@ void TACSBeamElement<quadrature, basis, director, model>::getMatType(
   }
   // Create dummy residual vector
   TacsScalar res[vars_per_node * num_nodes];
-  memset(res, 0, vars_per_node * num_nodes * sizeof(TacsScalar));
+  memset(res, 0, sizeof(TacsScalar) * vars_per_node * num_nodes);
   // Add appropriate Jacobian to matrix
   addJacobian(elemIndex, time, alpha, beta, gamma, Xpts, vars, vars, vars, res,
               mat);

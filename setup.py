@@ -127,13 +127,13 @@ setup(
     long_description_content_type="text/markdown",
     author="Graeme J. Kennedy",
     author_email="graeme.kennedy@ae.gatech.edu",
-    python_requires=">=3.10.0",
+    python_requires=">=3.11.0",
     install_requires=[
         "numpy>=2.0.0,<3.0.0",
         "mpi4py>=4.0.3,<5.0.0",
         "scipy>=1.2.1",
         # pin pynastran against last commit that supports python 3.10
-        "pynastran @ git+https://github.com/smdogroup/pyNastran.git@60b740fc5a79ff968afa48a6dfbc3f882187d820",
+        "pynastran @ git+https://github.com/smdogroup/pyNastran.git@860e3625d89bfac7023c9207fe786cf2b91af1e2",
         "numba",
         "packaging",
     ],

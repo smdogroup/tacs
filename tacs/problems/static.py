@@ -641,7 +641,9 @@ class StaticProblem(TACSProblem):
         """
         self._addLoadToRHS(self.F, Fapplied)
 
-    def addTractionToComponents(self, compIDs, tractions, faceIndex=0):
+    def addTractionToComponents(
+        self, compIDs, tractions, faceIndex=0, tractionDVNums=None
+    ):
         """
         This method is used to add a *FIXED TOTAL TRACTION* on one or more
         components, defined by COMPIDs. The purpose of this routine is
@@ -659,11 +661,27 @@ class StaticProblem(TACSProblem):
         faceIndex : int
             Indicates which face (side) of element to apply traction to.
             Note: not required for certain elements (i.e. shells)
+
+        tractionDVNums : numpy.ndarray or None
+            Optional 1d or 2d array of global design variable numbers controlling
+            each entry of the traction vector. Use negative values for components
+            that should not be treated as design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
-        self._addTractionToComponents(self.auxElems, compIDs, tractions, faceIndex)
+        self._addTractionToComponents(
+            self.auxElems, compIDs, tractions, faceIndex, tractionDVNums
+        )
 
     def addTractionToElements(
-        self, elemIDs, tractions, faceIndex=0, nastranOrdering=False
+        self,
+        elemIDs,
+        tractions,
+        faceIndex=0,
+        nastranOrdering=False,
+        tractionDVNums=None,
     ):
         """
         This method is used to add a fixed traction to the
@@ -686,13 +704,29 @@ class StaticProblem(TACSProblem):
         nastranOrdering : bool
             Flag signaling whether elemIDs are in TACS (default)
             or NASTRAN ordering
+
+        tractionDVNums : numpy.ndarray or None
+            Optional 1d or 2d array of global design variable numbers controlling
+            each entry of the traction vector. Use negative values for components
+            that should not be treated as design variables.
+            The design variable is the traction component value itself, not a scale factor
+            on ``tractions``. Each value in ``tractions`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
 
         self._addTractionToElements(
-            self.auxElems, elemIDs, tractions, faceIndex, nastranOrdering
+            self.auxElems,
+            elemIDs,
+            tractions,
+            faceIndex,
+            nastranOrdering,
+            tractionDVNums,
         )
 
-    def addPressureToComponents(self, compIDs, pressures, faceIndex=0):
+    def addPressureToComponents(
+        self, compIDs, pressures, faceIndex=0, pressureDVNums=None
+    ):
         """
         This method is used to add a *FIXED TOTAL PRESSURE* on one or more
         components, defined by COMPIds. The purpose of this routine is
@@ -711,11 +745,27 @@ class StaticProblem(TACSProblem):
         faceIndex : int
             Indicates which face (side) of element to apply pressure to.
             Note: not required for certain elements (i.e. shells)
+
+        pressureDVNums : int or array_like length 1 or elemIDs
+            Global design variable number(s) controlling the pressure magnitude for each element.
+            Must be registered via pyTACS.addGlobalDV before problem initialization.
+            Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
-        self._addPressureToComponents(self.auxElems, compIDs, pressures, faceIndex)
+        self._addPressureToComponents(
+            self.auxElems, compIDs, pressures, faceIndex, pressureDVNums
+        )
 
     def addPressureToElements(
-        self, elemIDs, pressures, faceIndex=0, nastranOrdering=False
+        self,
+        elemIDs,
+        pressures,
+        faceIndex=0,
+        nastranOrdering=False,
+        pressureDVNums=None,
     ):
         """
         This method is used to add a fixed presure to the
@@ -738,13 +788,27 @@ class StaticProblem(TACSProblem):
         nastranOrdering : bool
             Flag signaling whether elemIDs are in TACS (default)
             or NASTRAN ordering
+
+        pressureDVNums : int or array_like length 1 or elemIDs
+            Global design variable number(s) controlling the pressure magnitude for each element.
+            Must be registered via pyTACS.addGlobalDV before problem initialization.
+            Use None if the pressure should not be a design variable.
+            The design variable is the pressure value itself, not a scale factor
+            on ``pressures``. Each value in ``pressures`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
 
         self._addPressureToElements(
-            self.auxElems, elemIDs, pressures, faceIndex, nastranOrdering
+            self.auxElems,
+            elemIDs,
+            pressures,
+            faceIndex,
+            nastranOrdering,
+            pressureDVNums,
         )
 
-    def addInertialLoad(self, inertiaVector):
+    def addInertialLoad(self, accelVec=None, accelVecDVNums=None, inertiaVector=None):
         """
         This method is used to add a fixed inertial load due to
         a uniform acceleration over the entire model.
@@ -752,12 +816,36 @@ class StaticProblem(TACSProblem):
 
         Parameters
         ----------
-        inertiaVector : numpy.ndarray
+        accelVec : numpy.ndarray
             Acceleration vector used to define inertial load.
-        """
-        self._addInertialLoad(self.auxElems, inertiaVector)
 
-    def addCentrifugalLoad(self, omegaVector, rotCenter, firstOrder=False):
+        accelVecDVNums : numpy.ndarray or None
+            Optional array of global design variable numbers (length must match
+            accelVec) controlling each entry of the acceleration vector. Use negative values
+            for components that should not be treated as design variables.
+            The dv num array returned by an array-valued
+            :meth:`pyTACS.addGlobalDV <tacs.pytacs.pyTACS.addGlobalDV>` call
+            can be passed directly.
+            The design variable is the acceleration component value itself, not a scale factor
+            on ``accelVec``. Each value in ``accelVec`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
+
+        inertiaVector : numpy.ndarray or None
+            .. deprecated:: 3.13
+                Use ``accelVec`` instead. This argument will be removed in v3.15.
+        """
+        accelVec = self._resolveDeprecatedAccelVec(accelVec, inertiaVector)
+        self._addInertialLoad(self.auxElems, accelVec, accelVecDVNums)
+
+    def addCentrifugalLoad(
+        self,
+        omegaVector,
+        rotCenter,
+        firstOrder=False,
+        omegaDVNums=None,
+        rotCenterDVNums=None,
+    ):
         """
         This method is used to add a fixed centrifugal load due to a
         uniform rotational velocity over the entire model.
@@ -774,8 +862,36 @@ class StaticProblem(TACSProblem):
         firstOrder : bool, optional
             Whether to use first order approximation for centrifugal load,
             which computes the force in the displaced position. By default False
+
+        omegaDVNums : numpy.ndarray or None
+            Optional array of global design variable numbers (length must match
+            omegaVector) controlling each entry of the rotational velocity vector.
+            Use negative values for components that should not be treated as design variables.
+            The dv num array returned by an array-valued
+            :meth:`pyTACS.addGlobalDV <tacs.pytacs.pyTACS.addGlobalDV>` call
+            can be passed directly.
+            The design variable is the rotational velocity component value itself, not a scale factor
+            on ``omegaVector``. Each value in ``omegaVector`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
+
+        rotCenterDVNums : numpy.ndarray or None
+            Optional array of global design variable numbers (length must match
+            rotCenter) controlling each entry of the rotation center location.
+            Use negative values for components that should not be treated as design variables.
+            The design variable is the rotation center coordinate value itself, not a scale factor
+            on ``rotCenter``. Each value in ``rotCenter`` that is assigned a design
+            variable must therefore equal the current value of that design variable,
+            otherwise an error is raised.
         """
-        self._addCentrifugalLoad(self.auxElems, omegaVector, rotCenter, firstOrder)
+        self._addCentrifugalLoad(
+            self.auxElems,
+            omegaVector,
+            rotCenter,
+            firstOrder,
+            omegaDVNums,
+            rotCenterDVNums,
+        )
 
     def addLoadFromBDF(self, loadID, scale=1.0):
         """
@@ -800,9 +916,10 @@ class StaticProblem(TACSProblem):
         the input variables associated with this problem
         """
 
-        self.assembler.setDesignVars(self.x)
+        # Attach the auxiliary elements and set the design variables (in that
+        # order, see TACSProblem._setAssemblerAuxElemsAndDVs)
+        self._setAssemblerAuxElemsAndDVs()
         self.assembler.setNodes(self.Xpts)
-        self.assembler.setAuxElements(self.auxElems)
         # Set state variables
         self.assembler.setVariables(self.u)
         # Zero any time derivative terms
@@ -1737,17 +1854,42 @@ class StaticProblem(TACSProblem):
         self.copyToTACSVec(phi, self.phi)
         self.copyToTACSVec(rhs, self.adjRHS)
 
-        # Tacs doesn't actually transpose the matrix here so keep track of
-        # RHS entries that TACS zeros out for BCs.
+        # The adjoint equation being solved is:
+        # [K_ff K_fc]^T * [phi_f] = [rhs_f]
+        # [ 0    I  ]     [phi_c]   [rhs_c]
+        # Where subscripts f and c denote free and constrained degrees of freedom, respectively.
+        # The true solution of this system is:
+        # [phi_f] = [K_ff^-T rhs_f]
+        # [phi_c] = [rhs_c - K_fc^T phi_f]
+
+        # Tacs doesn't actually transpose the matrix here so we need to make some modifications to the adjoint solution
+        # process:
+        # 1. Remove the constrained DOF terms from the RHS and save them in bcTerms
         bcTerms = self.update
         bcTerms.copyValues(self.adjRHS)
         self.assembler.applyBCs(self.adjRHS)
         bcTerms.axpy(-1.0, self.adjRHS)
 
-        # Solve Linear System
+        # 2. Solve Linear System:
+        # [K_ff K_fc] * [phi_f] = [rhs_f]
+        # [ 0    I  ]   [phi_c]   [  0  ]
         self.linearSolver.solve(self.adjRHS, self.phi)
-        # Add bc terms back in
+
+        # 3. Now we have
+        # [phi_f] = [K_ff^-1 rhs_f]
+        # [phi_c] = [0]
+        # So we need to add the missing phi_c terms back to the RHS
+        # First the -K_fc^T phi_f term
+        self.K.multTranspose(self.phi, self.res)
+        self.adjRHS.copyValues(self.res)
+        self.assembler.applyBCs(self.adjRHS)
+        self.res.axpy(-1.0, self.adjRHS)
+        self.phi.axpy(-1.0, self.res)
+
+        # Finally the rhs_c terms
         self.phi.axpy(1.0, bcTerms)
+
+        # The solution is now correct, as long as K_ff is symmetric
 
         # Copy output values back to user vectors
         self.copyFromTACSVec(self.phi, phi)

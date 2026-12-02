@@ -868,8 +868,8 @@ int TACSIntegrator::lapackNaturalFrequencies(int use_gyroscopic, TACSBVec *q,
     int n = 2 * num_state_vars;
     double *A = new double[n * n];
     double *B = new double[n * n];
-    memset(A, 0, n * n * sizeof(double));
-    memset(B, 0, n * n * sizeof(double));
+    memset(A, 0, sizeof(double) * n * n);
+    memset(B, 0, sizeof(double) * n * n);
 
     // Call LAPACK
     double *alphar = new double[n];
@@ -946,8 +946,8 @@ int TACSIntegrator::lapackNaturalFrequencies(int use_gyroscopic, TACSBVec *q,
     int n = num_state_vars;
     double *A = new double[n * n];
     double *B = new double[n * n];
-    memset(A, 0, n * n * sizeof(double));
-    memset(B, 0, n * n * sizeof(double));
+    memset(A, 0, sizeof(double) * n * n);
+    memset(B, 0, sizeof(double) * n * n);
 
     // Call LAPACK
     double *alphar = new double[n];
@@ -1217,7 +1217,9 @@ void TACSIntegrator::initializeLinearSolver() {
   }
 
   // ksm->setMonitor(new KSMPrintStdout("GMRES", 0, 1));
-  ksm->setTolerances(0.1 * rtol, 1.0e-30);
+  // GMRES has no breakdown check, so its tolerance must be reachable: past
+  // convergence its Arnoldi vectors are round-off and the update can blow up.
+  ksm->setTolerances(fmax(0.1 * rtol, 1.0e-14), 1.0e-30);
 
   // Set the global variable to initialize linear solver
   linear_solver_initialized = 1;

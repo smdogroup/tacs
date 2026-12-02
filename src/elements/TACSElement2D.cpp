@@ -53,21 +53,24 @@ TACSElementBasis *TACSElement2D::getElementBasis() { return basis; }
 TACSElementModel *TACSElement2D::getElementModel() { return model; }
 
 TACSElement *TACSElement2D::createElementTraction(int faceIndex,
-                                                  const TacsScalar t[]) {
+                                                  const TacsScalar t[],
+                                                  const int *tracDVNums) {
   int varsPerNode = getVarsPerNode();
-  return new TACSTraction2D(varsPerNode, faceIndex, basis, t);
+  return new TACSTraction2D(varsPerNode, faceIndex, basis, t, 1, tracDVNums);
 }
 
-TACSElement *TACSElement2D::createElementPressure(int faceIndex, TacsScalar p) {
+TACSElement *TACSElement2D::createElementPressure(int faceIndex, TacsScalar p,
+                                                  int pressureDVNum) {
   int varsPerNode = getVarsPerNode();
-  return new TACSPressure2D(varsPerNode, faceIndex, basis, p);
+  return new TACSPressure2D(varsPerNode, faceIndex, basis, p, pressureDVNum);
 }
 
 TACSElement *TACSElement2D::createElementInertialForce(
-    const TacsScalar inertiaVec[]) {
+    const TacsScalar accelVec[], const int *accelVecDVNums) {
   int varsPerNode = getVarsPerNode();
   TACSConstitutive *con = model->getConstitutive();
-  return new TACSInertialForce2D(varsPerNode, con, basis, inertiaVec);
+  return new TACSInertialForce2D(varsPerNode, con, basis, accelVec,
+                                 accelVecDVNums);
 }
 
 int TACSElement2D::getNumQuadraturePoints() {
@@ -308,7 +311,7 @@ void TACSElement2D::getMatType(ElementMatrixType matType, int elemIndex,
                                const TacsScalar vars[], TacsScalar mat[]) {
   // Zero the element matrix
   const int nvars = getNumVariables();
-  memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+  memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
 
   // Compute the number of quadrature points
   const int nquad = basis->getNumQuadraturePoints();
