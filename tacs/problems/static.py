@@ -411,7 +411,7 @@ class StaticProblem(TACSProblem):
                 "printtiming",
                 "numbersolutions",
                 "outputdir",
-                "printLevel",
+                "printlevel",
             ]:
                 recreateSolver = False
 
@@ -674,6 +674,8 @@ class StaticProblem(TACSProblem):
         self._addTractionToComponents(
             self.auxElems, compIDs, tractions, faceIndex, tractionDVNums
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addTractionToElements(
         self,
@@ -723,6 +725,8 @@ class StaticProblem(TACSProblem):
             nastranOrdering,
             tractionDVNums,
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addPressureToComponents(
         self, compIDs, pressures, faceIndex=0, pressureDVNums=None
@@ -758,6 +762,8 @@ class StaticProblem(TACSProblem):
         self._addPressureToComponents(
             self.auxElems, compIDs, pressures, faceIndex, pressureDVNums
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addPressureToElements(
         self,
@@ -807,6 +813,8 @@ class StaticProblem(TACSProblem):
             nastranOrdering,
             pressureDVNums,
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addInertialLoad(self, accelVec=None, accelVecDVNums=None, inertiaVector=None):
         """
@@ -837,6 +845,8 @@ class StaticProblem(TACSProblem):
         """
         accelVec = self._resolveDeprecatedAccelVec(accelVec, inertiaVector)
         self._addInertialLoad(self.auxElems, accelVec, accelVecDVNums)
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addCentrifugalLoad(
         self,
@@ -892,6 +902,8 @@ class StaticProblem(TACSProblem):
             omegaDVNums,
             rotCenterDVNums,
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addLoadFromBDF(self, loadID, scale=1.0):
         """
@@ -907,6 +919,8 @@ class StaticProblem(TACSProblem):
             Factor to scale the BDF loads by before adding to problem.
         """
         self._addLoadFromBDF(self.F, self.auxElems, loadID, scale)
+        # The load set may include loads applied through auxiliary elements, which can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     ####### Static solver methods ########
 
@@ -1802,6 +1816,8 @@ class StaticProblem(TACSProblem):
         """
         self.F.zeroEntries()
         self.auxElems = tacs.TACS.AuxElements()
+        # Removing loads applied through auxiliary elements can change the Jacobian
+        self._jacobianUpdateRequired = True
 
     def solveForward(self, rhs, psi):
         """Solve a linear system using the structural Jacobian.

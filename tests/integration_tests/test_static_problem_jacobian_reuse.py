@@ -17,6 +17,9 @@ import unittest
 from unittest import mock
 
 import numpy as np
+from hypothesis import settings
+from hypothesis import strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, rule
 from mpi4py import MPI
 from pyNastran.bdf.bdf import read_bdf
 
@@ -218,6 +221,279 @@ class GetJacobianTest(unittest.TestCase):
         self.assertEqual(counts.numFactorizations, 0)
         for blockBefore, blockAfter in zip(jacobianBefore, jacobianAfter, strict=True):
             np.testing.assert_array_equal(blockAfter, blockBefore)
+
+
+# Traction applied to the plate, in the global frame
+TRACTION = np.array([0.0, 0.0, PRESSURE])
+# Perturbation added to every state to give a nonlinear problem a different Jacobian
+STATE_PERTURBATION = 1.0e-4
+# Nastran IDs of the debug plate's elements, and of a free node to apply a point load at
+ELEMENT_IDS = [1, 2, 3, 4]
+FREE_NODE_ID = 9
+# Unit force in z for a 6-DOF shell node
+UNIT_Z_FORCE = np.array([0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+
+
+class JacobianReuseMachine(RuleBasedStateMachine):
+    """Check that a StaticProblem assembles its Jacobian and factors its preconditioner exactly when needed.
+
+    The machine keeps a model of whether the problem's Jacobian (K) and preconditioner (PC) are out of date.
+    Rules that change the problem update the model, and rules that need K and the PC compare the real number of
+    assemblies and factorizations against it.
+    """
+
+    isNonlinear = False
+
+    def __init__(self):
+        super().__init__()
+        self.problem = makeProblem(self.isNonlinear)
+        self.compIDs = makeFeaAssembler(self.isNonlinear).selectCompIDs()
+        # A freshly created problem has not yet assembled K or factored the PC for its own inputs
+        self.isJacobianStale = True
+        self.isPcStale = True
+
+    def makeStateArray(self, value):
+        """Return an array the size of the problem's state vector, filled with value."""
+        return np.full(self.problem.getNumVariables(), value, dtype=self.problem.dtype)
+
+    def makeFext(self, hasFext):
+        """Return an external force array of ones, or None."""
+        return self.makeStateArray(1.0) if hasFext else None
+
+    def assertCounts(self, counts):
+        """Check the counts from a call that needs current K and PC against the model, then mark both current."""
+        assert counts.numAssemblies == int(self.isJacobianStale), (
+            f"{counts.numAssemblies} assemblies, expected {int(self.isJacobianStale)}"
+        )
+        expectedFactorizations = int(self.isJacobianStale or self.isPcStale)
+        assert counts.numFactorizations == expectedFactorizations, (
+            f"{counts.numFactorizations} factorizations, expected {expectedFactorizations}"
+        )
+        self.isJacobianStale = False
+        self.isPcStale = False
+
+    # ---- Changes that mark K out of date ----
+
+    @rule()
+    def setDesignVars(self):
+        """Changing the design variables marks K out of date."""
+        self.problem.setDesignVars(self.problem.getDesignVars() * DV_SCALE)
+        self.isJacobianStale = True
+
+    @rule()
+    def setNodes(self):
+        """Changing the node coordinates marks K out of date."""
+        self.problem.setNodes(self.problem.getNodes() * NODE_SCALE)
+        self.isJacobianStale = True
+
+    @rule(isNewValue=st.booleans())
+    def setLoadScale(self, isNewValue):
+        """Setting a different load scale marks K out of date, setting the current one does not."""
+        currentScale = self.problem.getLoadScale()
+        if isNewValue:
+            newScale = 0.5 if currentScale != 0.5 else 1.0
+        else:
+            newScale = currentScale
+        self.problem.setLoadScale(newScale)
+        self.isJacobianStale = self.isJacobianStale or isNewValue
+
+    @rule()
+    def addTractionToComponents(self):
+        """Adding a traction to components marks K out of date."""
+        self.problem.addTractionToComponents(self.compIDs, TRACTION)
+        self.isJacobianStale = True
+
+    @rule()
+    def addTractionToElements(self):
+        """Adding a traction to elements marks K out of date."""
+        self.problem.addTractionToElements(ELEMENT_IDS, TRACTION, nastranOrdering=True)
+        self.isJacobianStale = True
+
+    @rule()
+    def addPressureToComponents(self):
+        """Adding a pressure to components marks K out of date."""
+        self.problem.addPressureToComponents(self.compIDs, PRESSURE)
+        self.isJacobianStale = True
+
+    @rule()
+    def addPressureToElements(self):
+        """Adding a pressure to elements marks K out of date."""
+        self.problem.addPressureToElements(ELEMENT_IDS, PRESSURE, nastranOrdering=True)
+        self.isJacobianStale = True
+
+    @rule()
+    def addInertialLoad(self):
+        """Adding an inertial load marks K out of date."""
+        self.problem.addInertialLoad(GRAVITY)
+        self.isJacobianStale = True
+
+    @rule()
+    def addCentrifugalLoad(self):
+        """Adding a centrifugal load marks K out of date."""
+        self.problem.addCentrifugalLoad(OMEGA, np.zeros(3))
+        self.isJacobianStale = True
+
+    @rule()
+    def addLoadFromBDF(self):
+        """Adding a load set from the BDF marks K out of date."""
+        self.problem.addLoadFromBDF(BDF_GRAV_LOAD_ID)
+        self.isJacobianStale = True
+
+    @rule()
+    def zeroLoads(self):
+        """Removing all loads marks K out of date."""
+        self.problem.zeroLoads()
+        self.isJacobianStale = True
+
+    @rule()
+    def setVariables(self):
+        """Changing the state marks K out of date only for a nonlinear problem."""
+        self.problem.setVariables(self.problem.getVariables() + STATE_PERTURBATION)
+        self.isJacobianStale = self.isJacobianStale or self.isNonlinear
+
+    @rule()
+    def zeroVariables(self):
+        """Zeroing the state marks K out of date only for a nonlinear problem."""
+        self.problem.zeroVariables()
+        self.isJacobianStale = self.isJacobianStale or self.isNonlinear
+
+    @rule(subSpaceSize=st.sampled_from([10, 15]))
+    def rebuildSolver(self, subSpaceSize):
+        """Changing an option that rebuilds the solver marks both K and the PC out of date."""
+        self.problem.setOption("subSpaceSize", subSpaceSize)
+        self.isJacobianStale = True
+        self.isPcStale = True
+
+    # ---- Calls that leave K and the PC as they are ----
+
+    @rule(loadScale=st.sampled_from([None, 0.0, 1.0, 2.5]), hasFext=st.booleans())
+    def getResidual(self, loadScale, hasFext):
+        """Evaluating the residual, at any load scale and with or without Fext, does not mark K out of date."""
+        res = self.makeStateArray(0.0)
+        self.problem.getResidual(res, Fext=self.makeFext(hasFext), loadScale=loadScale)
+
+    @rule(hasFext=st.booleans())
+    def getForces(self, hasFext):
+        """Computing the internal and external forces does not mark K out of date."""
+        externalForce = self.makeStateArray(0.0)
+        internalForce = self.makeStateArray(0.0)
+        self.problem.getForces(
+            externalForce, internalForce, Fext=self.makeFext(hasFext)
+        )
+
+    @rule()
+    def addLoadToNodes(self):
+        """Adding a fixed point load does not mark K out of date."""
+        self.problem.addLoadToNodes(FREE_NODE_ID, UNIT_Z_FORCE, nastranOrdering=True)
+
+    @rule()
+    def addLoadToComponents(self):
+        """Adding a fixed load spread over components does not mark K out of date."""
+        self.problem.addLoadToComponents(self.compIDs, UNIT_Z_FORCE)
+
+    @rule()
+    def addLoadToRHS(self):
+        """Adding a fixed load directly to the right hand side does not mark K out of date."""
+        self.problem.addLoadToRHS(self.makeStateArray(1.0))
+
+    @rule(
+        option=st.sampled_from(
+            [
+                ("L2Convergence", 1e-12),
+                ("L2ConvergenceRel", 1e-10),
+                ("printTiming", False),
+                ("printLevel", 0),
+            ]
+        )
+    )
+    def setNonRebuildingOption(self, option):
+        """Changing a tolerance or output option does not rebuild the solver, so K and the PC stay as they are."""
+        self.problem.setOption(*option)
+
+    # ---- Calls that need K and the PC, and so check the counts ----
+
+    @rule()
+    def updateJacobianOnly(self):
+        """Updating only K assembles it if it is out of date, never factors, and leaves the PC out of date if K changed."""
+        with countExpensiveCalls(self.problem) as counts:
+            self.problem.updateJacobian()
+        assert counts.numAssemblies == int(self.isJacobianStale), (
+            f"{counts.numAssemblies} assemblies, expected {int(self.isJacobianStale)}"
+        )
+        assert counts.numFactorizations == 0, (
+            f"{counts.numFactorizations} factorizations, expected 0"
+        )
+        self.isPcStale = self.isPcStale or self.isJacobianStale
+        self.isJacobianStale = False
+
+    @rule()
+    def checkUpdates(self):
+        """Asking for current K and PC assembles and factors exactly when the model says they are out of date."""
+        with countExpensiveCalls(self.problem) as counts:
+            self.problem.updateJacobian()
+            self.problem.updatePreconditioner()
+        self.assertCounts(counts)
+
+    @rule()
+    def solveForward(self):
+        """A forward linear solve brings K and the PC up to date, and only does the work if needed."""
+        psi = self.makeStateArray(0.0)
+        with countExpensiveCalls(self.problem) as counts:
+            self.problem.solveForward(self.makeStateArray(1.0), psi)
+        self.assertCounts(counts)
+
+    @rule()
+    def solveAdjoint(self):
+        """An adjoint solve brings K and the PC up to date, and only does the work if needed."""
+        phi = self.makeStateArray(0.0)
+        with countExpensiveCalls(self.problem) as counts:
+            self.problem.solveAdjoint(self.makeStateArray(1.0), phi)
+        self.assertCounts(counts)
+
+    @rule(hasFext=st.booleans())
+    def solve(self, hasFext):
+        """A linear solve updates K and the PC only if needed; a nonlinear solve changes the state, so K goes out of date."""
+        with countExpensiveCalls(self.problem) as counts:
+            self.problem.solve(Fext=self.makeFext(hasFext))
+        if self.isNonlinear:
+            # The number of Newton iterations is not predictable, so only the end state of the model is known
+            self.isJacobianStale = True
+        else:
+            self.assertCounts(counts)
+
+    @rule()
+    def getJacobian(self):
+        """Getting the Jacobian never assembles or factors anything."""
+        with countExpensiveCalls(self.problem) as counts:
+            self.problem.getJacobian()
+        assert counts.numAssemblies == 0, (
+            f"{counts.numAssemblies} assemblies, expected 0"
+        )
+        assert counts.numFactorizations == 0, (
+            f"{counts.numFactorizations} factorizations, expected 0"
+        )
+
+
+class TestLinearJacobianReuse(JacobianReuseMachine.TestCase):
+    """Run random call sequences on a linear problem against the update rules."""
+
+    N_PROCS = 1
+    settings = settings(
+        max_examples=50,
+        stateful_step_count=20,
+        deadline=None,
+        derandomize=True,
+        database=None,
+    )
+
+    def test_random_call_sequences(self):
+        """Assert that random sequences of StaticProblem calls on a linear problem assemble and factor exactly when
+        the update rules say they should.
+
+        Hypothesis names the state machine's test method runTest, which testflo does not collect, so this method runs
+        it under a name testflo finds.
+        """
+        self.runTest()
 
 
 if __name__ == "__main__":
