@@ -158,6 +158,19 @@ class ProblemTest(PyTACSTestCase.PyTACSTest):
 
         return tacs_probs, fea_assembler
 
+    def test_force_extraction_preserves_jacobian(self):
+        """Only a change to the actual load scale should invalidate the Jacobian."""
+        problem = self.tacs_probs[0]
+        problem.setLoadScale(0.5)
+        problem.solve()
+        self.assertEqual(problem.getLoadScale(), 0.5)
+        self.assertFalse(problem._jacobianUpdateRequired)
+
+        problem.setLoadScale(0.75)
+        problem.getForces(problem.externalForce, problem.internalForce)
+        self.assertEqual(problem.getLoadScale(), 0.75)
+        self.assertTrue(problem._jacobianUpdateRequired)
+
     # We have to skip these tests in complex mode because the beam
     # element uses complex step to approximate the Jacobian and this
     # leads to issues with complex stepping the sensitivities.

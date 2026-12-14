@@ -1649,6 +1649,10 @@ class StaticProblem(TACSProblem):
             to applied to RHS of the static problem.
 
         """
+        return self._getResidual(res, Fext, self._loadScale)
+
+    def _getResidual(self, res, Fext, loadScale):
+        """Evaluate the residual at a given load scale without changing the problem."""
         # Make sure assembler variables are up-to-date
         self._updateAssemblerVars()
 
@@ -1674,8 +1678,8 @@ class StaticProblem(TACSProblem):
         self.assembler.applyBCs(self.rhs)
 
         # Assemble the TACS residual and subtract the externally handled loads
-        self.assembler.assembleRes(res, self._loadScale)
-        res.axpy(-self._loadScale, self.rhs)
+        self.assembler.assembleRes(res, loadScale)
+        res.axpy(-loadScale, self.rhs)
 
         # If requested, copy the residual to the output array
         if resArray is not None:
@@ -1701,12 +1705,9 @@ class StaticProblem(TACSProblem):
             Distributed array containing additional loads (ex. aerodynamic forces for aerostructural coupling)
             to applied to RHS of the static problem.
         """
-        loadScale = self._loadScale
-        self.setLoadScale(0.0)
-        self.getResidual(internalForceVec, Fext)
-        self.setLoadScale(1.0)
-        self.getResidual(externalForceVec, Fext)
-        self.setLoadScale(loadScale)
+        # Temporary scales for force extraction must not invalidate the Jacobian.
+        self._getResidual(internalForceVec, Fext, 0.0)
+        self._getResidual(externalForceVec, Fext, 1.0)
 
         # Compute internal forces
         if isinstance(internalForceVec, tacs.TACS.Vec):
