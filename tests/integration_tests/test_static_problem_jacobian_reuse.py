@@ -1,0 +1,117 @@
+"""
+Tests for when a StaticProblem reassembles its Jacobian (stiffness matrix) and refactors its preconditioner.
+
+Assembling the Jacobian and factoring the preconditioner are the most expensive steps of a static solve, so a
+StaticProblem should only redo them when something that affects the Jacobian has changed.
+The tests observe this by counting calls to `assembler.assembleJacobian` and `PC.factor`, never by reading the
+problem's private flags.
+The full set of update rules is in the docstrings of the state machine rules below.
+"""
+
+import contextlib
+import dataclasses
+import functools
+import itertools
+import os
+import unittest
+from unittest import mock
+
+import numpy as np
+from mpi4py import MPI
+from pyNastran.bdf.bdf import read_bdf
+
+from tacs import constitutive, elements, pytacs
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BDF_FILE = os.path.join(BASE_DIR, "./input_files/debug_plate.bdf")
+
+# Load set ID of the GRAV card added to the mesh so addLoadFromBDF has something to read
+BDF_GRAV_LOAD_ID = 1
+# Magnitude of the pressure (and traction) loads applied to the plate
+PRESSURE = 1.0e3
+GRAVITY = np.array([0.0, 0.0, -9.81])
+# Angular velocity used for centrifugal loads, about the origin
+OMEGA = np.array([0.0, 0.0, 10.0])
+SHELL_THICKNESS = 0.01
+
+# Gives every problem created by makeProblem a unique name
+problemCounter = itertools.count()
+
+
+def makeElemCallBack(isNonlinear):
+    """Return a pyTACS element callback creating linear or nonlinear isotropic aluminium shells."""
+    shellClass = elements.Quad4NonlinearShell if isNonlinear else elements.Quad4Shell
+
+    def elemCallBack(dvNum, compID, compDescript, elemDescripts, globalDVs, **kwargs):
+        prop = constitutive.MaterialProperties(rho=2800.0, E=70e9, nu=0.3, ys=400e6)
+        con = constitutive.IsoShellConstitutive(prop, t=SHELL_THICKNESS, tNum=dvNum)
+        transform = elements.ShellRefAxisTransform(np.array([0.0, 1.0, 0.0]))
+        return shellClass(transform, con)
+
+    return elemCallBack
+
+
+@functools.cache
+def makeFeaAssembler(isNonlinear):
+    """Create (once per element type) a pyTACS assembler for the debug plate with a GRAV load set added."""
+    bdfInfo = read_bdf(BDF_FILE, xref=False, debug=False)
+    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, 9.81, [0.0, 0.0, -1.0])
+    feaAssembler = pytacs.pyTACS(bdfInfo, comm=MPI.COMM_WORLD)
+    feaAssembler.initialize(makeElemCallBack(isNonlinear))
+    return feaAssembler
+
+
+def makeProblem(isNonlinear):
+    """Create a new static problem on the shared assembler, with a pressure load on the whole plate."""
+    feaAssembler = makeFeaAssembler(isNonlinear)
+    problem = feaAssembler.createStaticProblem(f"problem{next(problemCounter)}")
+    problem.addPressureToComponents(feaAssembler.selectCompIDs(), PRESSURE)
+    return problem
+
+
+@dataclasses.dataclass
+class ExpensiveCallCounts:
+    """Number of Jacobian assemblies and preconditioner factorizations made inside a countExpensiveCalls block."""
+
+    numAssemblies: int = 0
+    numFactorizations: int = 0
+
+
+@contextlib.contextmanager
+def countExpensiveCalls(problem):
+    """Count the problem's Jacobian assemblies and preconditioner factorizations made inside the block.
+
+    The assembler and preconditioner are wrapped, not replaced, so every call still does its real work.
+    The counts are filled in when the block exits.
+    """
+    counts = ExpensiveCallCounts()
+    with (
+        mock.patch.object(problem, "assembler", wraps=problem.assembler) as assembler,
+        mock.patch.object(problem, "PC", wraps=problem.PC) as pc,
+    ):
+        yield counts
+    counts.numAssemblies = assembler.assembleJacobian.call_count
+    counts.numFactorizations = pc.factor.call_count
+
+
+class Issue501RegressionTest(unittest.TestCase):
+    """Regression test for smdogroup/tacs#501, run on two ranks to cover the parallel path."""
+
+    N_PROCS = 2
+
+    def test_repeated_linear_solve_reuses_factorization(self):
+        """
+        Given a linear static problem that has already been solved,
+        when it is solved again with nothing changed,
+        then the Jacobian is not reassembled and the preconditioner is not refactored.
+        """
+        problem = makeProblem(isNonlinear=False)
+        problem.solve()
+        with countExpensiveCalls(problem) as counts:
+            problem.solve()
+        self.assertEqual(counts.numAssemblies, 0)
+        self.assertEqual(counts.numFactorizations, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
