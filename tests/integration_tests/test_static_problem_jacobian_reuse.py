@@ -113,5 +113,36 @@ class Issue501RegressionTest(unittest.TestCase):
         self.assertEqual(counts.numFactorizations, 0)
 
 
+class GetResidualLoadScaleTest(unittest.TestCase):
+    """Tests for evaluating the residual at a load scale other than the problem's own."""
+
+    N_PROCS = 1
+
+    def test_explicit_load_scale_matches_set_load_scale(self):
+        """
+        Given a solved linear problem at a load scale of 0.5,
+        when getResidual is called with an explicit loadScale, writing into a TACS Vec and into a numpy array,
+        then both results equal the residual computed after setLoadScale to that value,
+        and the problem's own load scale is still 0.5.
+        """
+        problem = makeProblem(isNonlinear=False)
+        problem.setLoadScale(0.5)
+        problem.solve()
+
+        resVec = problem.assembler.createVec()
+        resArray = np.zeros(problem.getNumVariables(), dtype=problem.dtype)
+        problem.getResidual(res=resVec, loadScale=2.0)
+        problem.getResidual(res=resArray, loadScale=2.0)
+        self.assertEqual(problem.getLoadScale(), 0.5)
+
+        problem.setLoadScale(2.0)
+        referenceArray = np.zeros_like(resArray)
+        problem.getResidual(res=referenceArray)
+        problem.setLoadScale(0.5)
+
+        np.testing.assert_allclose(resVec.getArray(), referenceArray)
+        np.testing.assert_allclose(resArray, referenceArray)
+
+
 if __name__ == "__main__":
     unittest.main()
