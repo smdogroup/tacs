@@ -1130,6 +1130,8 @@ class StaticProblem(TACSProblem):
             Whether to apply boundary conditions to the jacobian, by default True
         """
         if self._jacobianUpdateRequired:
+            # Make sure the assembler is using this problem's design variables, nodes, loads and state
+            self._updateAssemblerVars()
             # Assemble residual and stiffness matrix (w/o artificial terms)
             self.assembler.assembleJacobian(
                 self.ALPHA,
@@ -1737,15 +1739,15 @@ class StaticProblem(TACSProblem):
     def getJacobian(self):
         """Get the problem's Jacobian in sciPy sparse matrix format
 
+        This returns the Jacobian as it was last assembled, it does not update it. If you need the Jacobian at the
+        problem's current design variables, nodes, loads, load scale and state, call `updateJacobian` first.
+
         Returns
         -------
         K : (scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix) or (scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix)
             A tuple of 2 scipy.sparse.bsr_matrices (A, B) if Jacobian is a TACSParallelMat, or 4
             scipy.sparse.bsr_matrices (A, B, C, D) if Jacobian is a TACSSchurMat
         """
-        # Make sure stiffness mat is up-to-date
-        self._updateAssemblerVars()
-        self._initializeSolve()
         # Return copy of scipy mat
         return copy.deepcopy(self.K.getMat())
 

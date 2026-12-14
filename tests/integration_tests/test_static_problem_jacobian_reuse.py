@@ -144,5 +144,81 @@ class GetResidualLoadScaleTest(unittest.TestCase):
         np.testing.assert_allclose(resArray, referenceArray)
 
 
+# Factor applied to a problem's node coordinates to give it a different Jacobian
+NODE_SCALE = 1.1
+# Factor applied to the design variables (shell thicknesses) to give a problem a different Jacobian
+DV_SCALE = 1.01
+
+
+def getJacobianArrays(problem):
+    """Return the problem's Jacobian blocks as dense arrays."""
+    return [block.toarray() for block in problem.getJacobian()]
+
+
+class SharedAssemblerTest(unittest.TestCase):
+    """Tests for problems that share one assembler, each with its own Jacobian and preconditioner."""
+
+    N_PROCS = 1
+
+    def test_update_jacobian_uses_this_problems_nodes(self):
+        """
+        Given two linear problems on one assembler, the first with its nodes scaled by NODE_SCALE,
+        when the second is solved and then the first calls updateJacobian,
+        then the first problem's Jacobian differs from the second's.
+        """
+        scaledProblem = makeProblem(isNonlinear=False)
+        otherProblem = makeProblem(isNonlinear=False)
+        scaledProblem.setNodes(scaledProblem.getNodes() * NODE_SCALE)
+
+        otherProblem.solve()
+        scaledProblem.updateJacobian()
+
+        difference = (
+            getJacobianArrays(scaledProblem)[0] - getJacobianArrays(otherProblem)[0]
+        )
+        self.assertGreater(np.linalg.norm(difference), 0.0)
+
+    def test_interleaved_solves_keep_their_own_factorizations(self):
+        """
+        Given two solved linear problems on one assembler,
+        when the second is solved between two solves of the first,
+        then the first problem's second solve neither reassembles nor refactors.
+        """
+        firstProblem = makeProblem(isNonlinear=False)
+        secondProblem = makeProblem(isNonlinear=False)
+        firstProblem.solve()
+        secondProblem.solve()
+
+        with countExpensiveCalls(firstProblem) as counts:
+            firstProblem.solve()
+        self.assertEqual(counts.numAssemblies, 0)
+        self.assertEqual(counts.numFactorizations, 0)
+
+
+class GetJacobianTest(unittest.TestCase):
+    """Tests for getJacobian returning the Jacobian as last assembled."""
+
+    N_PROCS = 1
+
+    def test_get_jacobian_does_not_update(self):
+        """
+        Given a solved linear problem with a pending Jacobian update (new design variables),
+        when getJacobian is called,
+        then nothing is assembled or factored and the returned matrix equals the one from before the change.
+        """
+        problem = makeProblem(isNonlinear=False)
+        problem.solve()
+        jacobianBefore = getJacobianArrays(problem)
+        problem.setDesignVars(problem.getDesignVars() * DV_SCALE)
+
+        with countExpensiveCalls(problem) as counts:
+            jacobianAfter = getJacobianArrays(problem)
+
+        self.assertEqual(counts.numAssemblies, 0)
+        self.assertEqual(counts.numFactorizations, 0)
+        for blockBefore, blockAfter in zip(jacobianBefore, jacobianAfter, strict=True):
+            np.testing.assert_array_equal(blockAfter, blockBefore)
+
+
 if __name__ == "__main__":
     unittest.main()
