@@ -1092,8 +1092,8 @@ class StaticProblem(TACSProblem):
         self.nonlinearSolver.setRefNorm(self.initNorm)
         self.nonlinearSolver.solve(u0=self.u, result=self.u)
 
-        # Since the state has changed, we need to flag that the jacobian and preconditioner should be before the next primal or adjoint solve
-        self._preconditionerUpdateRequired = True
+        # Since the state has changed, the jacobian must be updated before the next primal or adjoint solve, updating
+        # the jacobian also flags the preconditioner for an update
         self._jacobianUpdateRequired = True
 
         # Finally return a bool indicating whether the solve was successful
@@ -1809,6 +1809,10 @@ class StaticProblem(TACSProblem):
         self.u.zeroEntries()
         self.assembler.setVariables(self.u)
         self.update.zeroEntries()
+
+        # If this is a nonlinear problem then changing the state will change the jacobian
+        if self.isNonlinear:
+            self._jacobianUpdateRequired = True
 
     def zeroLoads(self):
         """

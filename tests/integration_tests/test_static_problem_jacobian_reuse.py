@@ -30,11 +30,15 @@ BDF_FILE = os.path.join(BASE_DIR, "./input_files/debug_plate.bdf")
 
 # Load set ID of the GRAV card added to the mesh so addLoadFromBDF has something to read
 BDF_GRAV_LOAD_ID = 1
+# The loads below are kept small so that, even after the state machine has added them many times, the nonlinear
+# problem deflects only slightly and its solves stay cheap
 # Magnitude of the pressure (and traction) loads applied to the plate
-PRESSURE = 1.0e3
-GRAVITY = np.array([0.0, 0.0, -9.81])
+PRESSURE = 1.0
+# Acceleration used for inertial loads, both directly and through the BDF GRAV card
+ACCELERATION = 1.0e-2
+INERTIAL_ACCELERATION = np.array([0.0, 0.0, -ACCELERATION])
 # Angular velocity used for centrifugal loads, about the origin
-OMEGA = np.array([0.0, 0.0, 10.0])
+OMEGA = np.array([0.0, 0.0, 1.0])
 SHELL_THICKNESS = 0.01
 
 # Gives every problem created by makeProblem a unique name
@@ -58,7 +62,7 @@ def makeElemCallBack(isNonlinear):
 def makeFeaAssembler(isNonlinear):
     """Create (once per element type) a pyTACS assembler for the debug plate with a GRAV load set added."""
     bdfInfo = read_bdf(BDF_FILE, xref=False, debug=False)
-    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, 9.81, [0.0, 0.0, -1.0])
+    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, ACCELERATION, [0.0, 0.0, -1.0])
     feaAssembler = pytacs.pyTACS(bdfInfo, comm=MPI.COMM_WORLD)
     feaAssembler.initialize(makeElemCallBack(isNonlinear))
     return feaAssembler
@@ -248,6 +252,8 @@ class JacobianReuseMachine(RuleBasedStateMachine):
         super().__init__()
         self.problem = makeProblem(self.isNonlinear)
         self.compIDs = makeFeaAssembler(self.isNonlinear).selectCompIDs()
+        # setNodes alternates between scaling the nodes up and down so the geometry stays bounded
+        self.nodeScale = NODE_SCALE
         # A freshly created problem has not yet assembled K or factored the PC for its own inputs
         self.isJacobianStale = True
         self.isPcStale = True
@@ -283,7 +289,8 @@ class JacobianReuseMachine(RuleBasedStateMachine):
     @rule()
     def setNodes(self):
         """Changing the node coordinates marks K out of date."""
-        self.problem.setNodes(self.problem.getNodes() * NODE_SCALE)
+        self.problem.setNodes(self.problem.getNodes() * self.nodeScale)
+        self.nodeScale = 1.0 / self.nodeScale
         self.isJacobianStale = True
 
     @rule(isNewValue=st.booleans())
@@ -324,7 +331,7 @@ class JacobianReuseMachine(RuleBasedStateMachine):
     @rule()
     def addInertialLoad(self):
         """Adding an inertial load marks K out of date."""
-        self.problem.addInertialLoad(GRAVITY)
+        self.problem.addInertialLoad(INERTIAL_ACCELERATION)
         self.isJacobianStale = True
 
     @rule()
@@ -453,6 +460,10 @@ class JacobianReuseMachine(RuleBasedStateMachine):
     @rule(hasFext=st.booleans())
     def solve(self, hasFext):
         """A linear solve updates K and the PC only if needed; a nonlinear solve changes the state, so K goes out of date."""
+        if self.isNonlinear:
+            # A nonlinear solve with no load at all divides by a zero reference norm in the Newton solver, a separate
+            # bug, so always apply Fext to make sure the problem is loaded
+            hasFext = True
         with countExpensiveCalls(self.problem) as counts:
             self.problem.solve(Fext=self.makeFext(hasFext))
         if self.isNonlinear:
@@ -479,8 +490,8 @@ class TestLinearJacobianReuse(JacobianReuseMachine.TestCase):
 
     N_PROCS = 1
     settings = settings(
-        max_examples=50,
-        stateful_step_count=20,
+        max_examples=200,
+        stateful_step_count=30,
         deadline=None,
         derandomize=True,
         database=None,
@@ -488,6 +499,34 @@ class TestLinearJacobianReuse(JacobianReuseMachine.TestCase):
 
     def test_random_call_sequences(self):
         """Assert that random sequences of StaticProblem calls on a linear problem assemble and factor exactly when
+        the update rules say they should.
+
+        Hypothesis names the state machine's test method runTest, which testflo does not collect, so this method runs
+        it under a name testflo finds.
+        """
+        self.runTest()
+
+
+class NonlinearJacobianReuseMachine(JacobianReuseMachine):
+    """The same update rules checked on a geometrically nonlinear problem, whose Jacobian depends on the state."""
+
+    isNonlinear = True
+
+
+class TestNonlinearJacobianReuse(NonlinearJacobianReuseMachine.TestCase):
+    """Run random call sequences on a nonlinear problem against the update rules."""
+
+    N_PROCS = 1
+    settings = settings(
+        max_examples=200,
+        stateful_step_count=30,
+        deadline=None,
+        derandomize=True,
+        database=None,
+    )
+
+    def test_random_call_sequences(self):
+        """Assert that random sequences of StaticProblem calls on a nonlinear problem assemble and factor exactly when
         the update rules say they should.
 
         Hypothesis names the state machine's test method runTest, which testflo does not collect, so this method runs
