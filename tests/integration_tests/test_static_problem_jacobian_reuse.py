@@ -134,7 +134,7 @@ def countExpensiveCalls(problem):
 
 
 def makeUpToDateProblem(isNonlinear):
-    """Create a loaded problem, solve it, then bring its Jacobian and preconditioner up to date."""
+    """Create a loaded, solved, problem with up to date stiffness matrix and preconditioner."""
     problem = makeProblem(isNonlinear)
     problem.solve()
     problem.updateJacobian()
@@ -540,13 +540,9 @@ def makeInvalidationTest(event, isNonlinear):
 class LinearInvalidationTest(unittest.TestCase):
     """Whether each event marks the Jacobian and preconditioner of a linear problem out of date."""
 
-    N_PROCS = 1
-
 
 class NonlinearInvalidationTest(unittest.TestCase):
     """Whether each event marks the Jacobian and preconditioner of a nonlinear problem out of date."""
-
-    N_PROCS = 1
 
 
 addEventTests(LinearInvalidationTest, False, makeInvalidationTest)
@@ -642,25 +638,17 @@ def makePreconditionerUpdateTest(event, isNonlinear):
 class LinearJacobianUpdateTest(unittest.TestCase):
     """Whether each event reassembles the out-of-date Jacobian of a linear problem."""
 
-    N_PROCS = 1
-
 
 class NonlinearJacobianUpdateTest(unittest.TestCase):
     """Whether each event reassembles the out-of-date Jacobian of a nonlinear problem."""
-
-    N_PROCS = 1
 
 
 class LinearPreconditionerUpdateTest(unittest.TestCase):
     """Whether each event refactors the out-of-date preconditioner of a linear problem."""
 
-    N_PROCS = 1
-
 
 class NonlinearPreconditionerUpdateTest(unittest.TestCase):
     """Whether each event refactors the out-of-date preconditioner of a nonlinear problem."""
-
-    N_PROCS = 1
 
 
 addEventTests(LinearJacobianUpdateTest, False, makeJacobianUpdateTest)
@@ -690,8 +678,6 @@ class RepeatedSolveTest(unittest.TestCase):
 
 class GetResidualLoadScaleTest(unittest.TestCase):
     """Tests for evaluating the residual at a load scale other than the problem's own."""
-
-    N_PROCS = 1
 
     def test_explicit_load_scale_matches_set_load_scale(self):
         """
@@ -726,8 +712,6 @@ def getJacobianArrays(problem):
 
 class SharedAssemblerTest(unittest.TestCase):
     """Tests for problems that share one assembler, each with its own Jacobian and preconditioner."""
-
-    N_PROCS = 1
 
     def test_update_jacobian_uses_this_problems_nodes(self):
         """
@@ -766,8 +750,6 @@ class SharedAssemblerTest(unittest.TestCase):
 
 class GetJacobianTest(unittest.TestCase):
     """Tests for getJacobian returning the Jacobian as last assembled."""
-
-    N_PROCS = 1
 
     def test_get_jacobian_does_not_update(self):
         """
@@ -950,7 +932,6 @@ for machineEvent in EVENTS:
 class TestLinearJacobianReuse(JacobianReuseMachine.TestCase):
     """Run random call sequences on a linear problem against the update rules."""
 
-    N_PROCS = 1
     settings = settings(
         max_examples=200,
         stateful_step_count=30,
@@ -978,7 +959,6 @@ class NonlinearJacobianReuseMachine(JacobianReuseMachine):
 class TestNonlinearJacobianReuse(NonlinearJacobianReuseMachine.TestCase):
     """Run random call sequences on a nonlinear problem against the update rules."""
 
-    N_PROCS = 1
     settings = settings(
         max_examples=200,
         stateful_step_count=30,
