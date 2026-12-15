@@ -1762,6 +1762,10 @@ class StaticProblem(TACSProblem):
             A tuple of 2 scipy.sparse.bsr_matrices (A, B) if Jacobian is a TACSParallelMat, or 4
             scipy.sparse.bsr_matrices (A, B, C, D) if Jacobian is a TACSSchurMat
         """
+        if self._jacobianUpdateRequired:
+            self._TACSWarning(
+                "getJacobian: Assembled Jacobian is not up-to-date with current problem state. Call updateJacobian() first if you want the up-to-date Jacobian."
+            )
         # Return copy of scipy mat
         return copy.deepcopy(self.K.getMat())
 
