@@ -771,7 +771,7 @@ class GetJacobianTest(unittest.TestCase):
             np.testing.assert_array_equal(blockAfter, blockBefore)
 
 
-class JacobianReuseMachine(RuleBasedStateMachine):
+class StaticJacobianReuseMachine(RuleBasedStateMachine):
     """Check that random sequences of events assemble the Jacobian (K) and factor the preconditioner (PC) exactly when
     the update rules say they should.
 
@@ -926,10 +926,10 @@ for machineEvent in EVENTS:
     machineRule = rule()(makeEventRule(machineEvent))
     if machineEvent.name == "solve":
         machineRule = precondition(isSolveAllowed)(machineRule)
-    setattr(JacobianReuseMachine, machineEvent.name, machineRule)
+    setattr(StaticJacobianReuseMachine, machineEvent.name, machineRule)
 
 
-class TestLinearJacobianReuse(JacobianReuseMachine.TestCase):
+class TestLinearJacobianReuse(StaticJacobianReuseMachine.TestCase):
     """Run random call sequences on a linear problem against the update rules."""
 
     settings = settings(
@@ -950,13 +950,13 @@ class TestLinearJacobianReuse(JacobianReuseMachine.TestCase):
         self.runTest()
 
 
-class NonlinearJacobianReuseMachine(JacobianReuseMachine):
+class NonlinearStaticJacobianReuseMachine(StaticJacobianReuseMachine):
     """The same update rules checked on a geometrically nonlinear problem, whose Jacobian depends on the state."""
 
     isNonlinear = True
 
 
-class TestNonlinearJacobianReuse(NonlinearJacobianReuseMachine.TestCase):
+class TestNonlinearJacobianReuse(NonlinearStaticJacobianReuseMachine.TestCase):
     """Run random call sequences on a nonlinear problem against the update rules."""
 
     settings = settings(
