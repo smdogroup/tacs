@@ -116,13 +116,22 @@ def countExpensiveCalls(problem):
     The counts are filled in when the block exits.
     """
     counts = ExpensiveCallCounts()
-    with (
-        mock.patch.object(problem, "assembler", wraps=problem.assembler) as assembler,
-        mock.patch.object(problem, "PC", wraps=problem.PC) as pc,
-    ):
+    originalAssembler = problem.assembler
+    originalPC = problem.PC
+    assemblerWrapper = mock.Mock(wraps=originalAssembler)
+    pcWrapper = mock.Mock(wraps=originalPC)
+    problem.assembler = assemblerWrapper
+    problem.PC = pcWrapper
+    try:
         yield counts
-    counts.numAssemblies = assembler.assembleJacobian.call_count
-    counts.numFactorizations = pc.factor.call_count
+    finally:
+        counts.numAssemblies = assemblerWrapper.assembleJacobian.call_count
+        counts.numFactorizations = pcWrapper.factor.call_count
+        # Rebuilding the solver inside the block replaces the PC, so only put back what is still wrapped
+        if problem.assembler is assemblerWrapper:
+            problem.assembler = originalAssembler
+        if problem.PC is pcWrapper:
+            problem.PC = originalPC
 
 
 def makeUpToDateProblem(isNonlinear):
@@ -171,6 +180,8 @@ class Event:
     isUpdatingPreconditioner: bool = False
     isAddingLoad: bool = False
     isRemovingLoads: bool = False
+    # Assemblies the event makes while setting up a new solver, which leave K still marked out of date
+    numSolverSetupAssemblies: int = 0
 
     def isMarkingJacobianStale(self, isNonlinear):
         """Whether the event marks K out of date for a linear or nonlinear problem."""
@@ -449,8 +460,11 @@ EVENTS = [
         "an option that rebuilds the solver is set",
         lambda problem: problem.setOption("subSpaceSize", REBUILT_SUBSPACE_SIZE),
         isRebuildingSolver=True,
+        # _createSolver assembles K, then K with the RBE artificial stiffness, to build the new preconditioner
+        numSolverSetupAssemblies=2,
     ),
 ]
+EVENTS_BY_NAME = {event.name: event for event in EVENTS}
 
 
 def getProblemType(isNonlinear):
@@ -525,6 +539,114 @@ class NonlinearInvalidationTest(unittest.TestCase):
 
 addEventTests(LinearInvalidationTest, False, makeInvalidationTest)
 addEventTests(NonlinearInvalidationTest, True, makeInvalidationTest)
+
+
+def assertAtLeastOrExactly(testCase, count, expectedCount, isAtLeast, message):
+    """Assert count == expectedCount, or count >= expectedCount when isAtLeast."""
+    if isAtLeast:
+        testCase.assertGreaterEqual(count, expectedCount, message)
+    else:
+        testCase.assertEqual(count, expectedCount, message)
+
+
+def isVariableWorkSolve(event, isNonlinear):
+    """Whether the event is a nonlinear solve, whose number of Newton iterations (and so updates) is not predictable."""
+    return isNonlinear and event.name in ("solve", "solveWithFext")
+
+
+def makeJacobianUpdateTest(event, isNonlinear):
+    """Make a test that the event reassembles an out-of-date K exactly when the update rules say it should."""
+    expectedCount = int(event.isUpdatingJacobian) + event.numSolverSetupAssemblies
+    isAtLeast = isVariableWorkSolve(event, isNonlinear)
+    problemType = getProblemType(isNonlinear)
+
+    def test(self):
+        problem = makeUpToDateProblem(isNonlinear)
+        EVENTS_BY_NAME["setDesignVars"].apply(problem)
+        with countExpensiveCalls(problem) as counts:
+            event.apply(problem)
+        verb = "should" if event.isUpdatingJacobian else "should not"
+        assertAtLeastOrExactly(
+            self,
+            counts.numAssemblies,
+            expectedCount,
+            isAtLeast,
+            f"{event.name} {verb} reassemble an out-of-date K on a {problemType} problem, "
+            f"but it made {counts.numAssemblies} assemblies",
+        )
+
+    outcome = "reassembles K" if event.isUpdatingJacobian else "does not reassemble K"
+    test.__doc__ = (
+        f"Given a {problemType} problem whose K is out of date,\n"
+        f"when {event.description},\n"
+        f"then it {outcome}."
+    )
+    return test
+
+
+def makePreconditionerUpdateTest(event, isNonlinear):
+    """Make a test that the event refactors an out-of-date PC exactly when the update rules say it should."""
+    expectedCount = int(event.isUpdatingPreconditioner)
+    isAtLeast = isVariableWorkSolve(event, isNonlinear)
+    problemType = getProblemType(isNonlinear)
+
+    def test(self):
+        problem = makeUpToDateProblem(isNonlinear)
+        EVENTS_BY_NAME["setDesignVars"].apply(problem)
+        problem.updateJacobian()
+        with countExpensiveCalls(problem) as counts:
+            event.apply(problem)
+        verb = "should" if event.isUpdatingPreconditioner else "should not"
+        assertAtLeastOrExactly(
+            self,
+            counts.numFactorizations,
+            expectedCount,
+            isAtLeast,
+            f"{event.name} {verb} refactor an out-of-date PC on a {problemType} problem, "
+            f"but it made {counts.numFactorizations} factorizations",
+        )
+
+    outcome = (
+        "refactors the PC"
+        if event.isUpdatingPreconditioner
+        else "does not refactor the PC"
+    )
+    test.__doc__ = (
+        f"Given a {problemType} problem whose K is current but whose PC is out of date,\n"
+        f"when {event.description},\n"
+        f"then it {outcome}."
+    )
+    return test
+
+
+class LinearJacobianUpdateTest(unittest.TestCase):
+    """Whether each event reassembles the out-of-date Jacobian of a linear problem."""
+
+    N_PROCS = 1
+
+
+class NonlinearJacobianUpdateTest(unittest.TestCase):
+    """Whether each event reassembles the out-of-date Jacobian of a nonlinear problem."""
+
+    N_PROCS = 1
+
+
+class LinearPreconditionerUpdateTest(unittest.TestCase):
+    """Whether each event refactors the out-of-date preconditioner of a linear problem."""
+
+    N_PROCS = 1
+
+
+class NonlinearPreconditionerUpdateTest(unittest.TestCase):
+    """Whether each event refactors the out-of-date preconditioner of a nonlinear problem."""
+
+    N_PROCS = 1
+
+
+addEventTests(LinearJacobianUpdateTest, False, makeJacobianUpdateTest)
+addEventTests(NonlinearJacobianUpdateTest, True, makeJacobianUpdateTest)
+addEventTests(LinearPreconditionerUpdateTest, False, makePreconditionerUpdateTest)
+addEventTests(NonlinearPreconditionerUpdateTest, True, makePreconditionerUpdateTest)
 
 
 class RepeatedSolveTest(unittest.TestCase):
