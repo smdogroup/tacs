@@ -5,7 +5,8 @@ Assembling the Jacobian and factoring the preconditioner are the most expensive 
 StaticProblem should only redo them when something that affects the Jacobian has changed.
 The tests observe this by counting calls to `assembler.assembleJacobian` and `PC.factor`, never by reading the
 problem's private flags.
-The full set of update rules is in the docstrings of the state machine rules below.
+The update rules are encoded once, in the EVENTS table below, which drives both the generated per-event tests and the
+Hypothesis state machines.
 """
 
 import contextlib
@@ -14,6 +15,7 @@ import functools
 import itertools
 import os
 import unittest
+from collections.abc import Callable
 from unittest import mock
 
 import numpy as np
@@ -23,7 +25,7 @@ from hypothesis.stateful import RuleBasedStateMachine, rule
 from mpi4py import MPI
 from pyNastran.bdf.bdf import read_bdf
 
-from tacs import constitutive, elements, pytacs
+from tacs import constitutive, elements, functions, pytacs
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BDF_FILE = os.path.join(BASE_DIR, "./input_files/debug_plate.bdf")
@@ -40,6 +42,26 @@ INERTIAL_ACCELERATION = np.array([0.0, 0.0, -ACCELERATION])
 # Angular velocity used for centrifugal loads, about the origin
 OMEGA = np.array([0.0, 0.0, 1.0])
 SHELL_THICKNESS = 0.01
+# Traction applied to the plate, in the global frame
+TRACTION = np.array([0.0, 0.0, PRESSURE])
+# Nastran IDs of the debug plate's elements, and of a free node to apply a point load at
+ELEMENT_IDS = [1, 2, 3, 4]
+FREE_NODE_ID = 9
+# Unit force in z for a 6-DOF shell node
+UNIT_Z_FORCE = np.array([0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+# Factor applied to a problem's node coordinates to give it a different Jacobian
+NODE_SCALE = 1.1
+# Factor applied to the design variables (shell thicknesses) to give a problem a different Jacobian
+DV_SCALE = 1.01
+# Value of every state set by the setVariables event, small so the nonlinear problem stays close to linear
+STATE_PERTURBATION = 1.0e-4
+# Load scales used by the load scale events: the new value is LOAD_SCALE_A unless that is already the current value
+LOAD_SCALE_A = 0.5
+LOAD_SCALE_B = 1.0
+# Load scale that is never the problem's own, for evaluating the residual somewhere else
+OTHER_LOAD_SCALE = 2.5
+# Krylov subspace size set by the event that rebuilds the solver
+REBUILT_SUBSPACE_SIZE = 15
 
 # Gives every problem created by makeProblem a unique name
 problemCounter = itertools.count()
@@ -73,6 +95,8 @@ def makeProblem(isNonlinear):
     feaAssembler = makeFeaAssembler(isNonlinear)
     problem = feaAssembler.createStaticProblem(f"problem{next(problemCounter)}")
     problem.addPressureToComponents(feaAssembler.selectCompIDs(), PRESSURE)
+    # A function, so that evalFunctionsSens has an adjoint to solve
+    problem.addFunction("mass", functions.StructuralMass)
     return problem
 
 
@@ -101,7 +125,409 @@ def countExpensiveCalls(problem):
     counts.numFactorizations = pc.factor.call_count
 
 
-class Issue501RegressionTest(unittest.TestCase):
+def makeUpToDateProblem(isNonlinear):
+    """Create a loaded problem, solve it, then bring its Jacobian and preconditioner up to date."""
+    problem = makeProblem(isNonlinear)
+    problem.solve()
+    problem.updateJacobian()
+    problem.updatePreconditioner()
+    return problem
+
+
+def makeStateArray(problem, value):
+    """Return an array the size of the problem's state vector, filled with value."""
+    return np.full(problem.getNumVariables(), value, dtype=problem.dtype)
+
+
+def getAllCompIDs(problem):
+    """Return the IDs of every component in the problem's mesh."""
+    return makeFeaAssembler(problem.isNonlinear).selectCompIDs()
+
+
+def setNewLoadScale(problem):
+    """Set a load scale different from the problem's current one."""
+    currentScale = problem.getLoadScale()
+    problem.setLoadScale(LOAD_SCALE_A if currentScale != LOAD_SCALE_A else LOAD_SCALE_B)
+
+
+@dataclasses.dataclass(frozen=True)
+class Event:
+    """Something done to a StaticProblem, and how it should interact with the Jacobian (K) and preconditioner (PC).
+
+    The flags encode the two update rule tables in the spec: which events mark K out of date, and which events
+    recompute K or the PC when they are out of date.
+    """
+
+    # Short name, used for generated test names and in failure messages
+    name: str
+    # Completes "when ...", e.g. "setLoadScale is called with a new value"
+    description: str
+    apply: Callable
+    isJacobianStaleLinear: bool = False
+    isJacobianStaleNonlinear: bool = False
+    # Rebuilding the solver marks both K and the PC out of date
+    isRebuildingSolver: bool = False
+    isUpdatingJacobian: bool = False
+    isUpdatingPreconditioner: bool = False
+    isAddingLoad: bool = False
+    isRemovingLoads: bool = False
+
+    def isMarkingJacobianStale(self, isNonlinear):
+        """Whether the event marks K out of date for a linear or nonlinear problem."""
+        if self.isRebuildingSolver:
+            return True
+        return (
+            self.isJacobianStaleNonlinear if isNonlinear else self.isJacobianStaleLinear
+        )
+
+
+EVENTS = [
+    # ---- Inputs to the Jacobian ----
+    Event(
+        "setDesignVars",
+        "setDesignVars is called",
+        lambda problem: problem.setDesignVars(
+            makeFeaAssembler(problem.isNonlinear).getOrigDesignVars() * DV_SCALE
+        ),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+    ),
+    Event(
+        "setNodes",
+        "setNodes is called",
+        lambda problem: problem.setNodes(
+            makeFeaAssembler(problem.isNonlinear).getOrigNodes() * NODE_SCALE
+        ),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+    ),
+    Event(
+        "setLoadScaleToNewValue",
+        "setLoadScale is called with a new value",
+        setNewLoadScale,
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+    ),
+    Event(
+        "setLoadScaleToCurrentValue",
+        "setLoadScale is called with the current value",
+        lambda problem: problem.setLoadScale(problem.getLoadScale()),
+    ),
+    Event(
+        "setVariables",
+        "setVariables is called",
+        lambda problem: problem.setVariables(
+            makeStateArray(problem, STATE_PERTURBATION)
+        ),
+        isJacobianStaleNonlinear=True,
+    ),
+    Event(
+        "zeroVariables",
+        "zeroVariables is called",
+        lambda problem: problem.zeroVariables(),
+        isJacobianStaleNonlinear=True,
+    ),
+    # ---- Loads applied through auxiliary elements, which can contribute to the Jacobian ----
+    Event(
+        "addTractionToComponents",
+        "a traction is added to components",
+        lambda problem: problem.addTractionToComponents(
+            getAllCompIDs(problem), TRACTION
+        ),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "addTractionToElements",
+        "a traction is added to elements",
+        lambda problem: problem.addTractionToElements(
+            ELEMENT_IDS, TRACTION, nastranOrdering=True
+        ),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "addPressureToComponents",
+        "a pressure is added to components",
+        lambda problem: problem.addPressureToComponents(
+            getAllCompIDs(problem), PRESSURE
+        ),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "addPressureToElements",
+        "a pressure is added to elements",
+        lambda problem: problem.addPressureToElements(
+            ELEMENT_IDS, PRESSURE, nastranOrdering=True
+        ),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "addInertialLoad",
+        "an inertial load is added",
+        lambda problem: problem.addInertialLoad(INERTIAL_ACCELERATION),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "addCentrifugalLoad",
+        "a centrifugal load is added",
+        lambda problem: problem.addCentrifugalLoad(OMEGA, np.zeros(3)),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "addLoadFromBDF",
+        "a load set is added from the BDF",
+        lambda problem: problem.addLoadFromBDF(BDF_GRAV_LOAD_ID),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isAddingLoad=True,
+    ),
+    Event(
+        "zeroLoads",
+        "all loads are removed",
+        lambda problem: problem.zeroLoads(),
+        isJacobianStaleLinear=True,
+        isJacobianStaleNonlinear=True,
+        isRemovingLoads=True,
+    ),
+    # ---- Fixed loads, which never enter the Jacobian ----
+    Event(
+        "addLoadToNodes",
+        "a fixed point load is added",
+        lambda problem: problem.addLoadToNodes(
+            FREE_NODE_ID, UNIT_Z_FORCE, nastranOrdering=True
+        ),
+        isAddingLoad=True,
+    ),
+    Event(
+        "addLoadToComponents",
+        "a fixed load is spread over components",
+        lambda problem: problem.addLoadToComponents(
+            getAllCompIDs(problem), UNIT_Z_FORCE
+        ),
+        isAddingLoad=True,
+    ),
+    Event(
+        "addLoadToRHS",
+        "a fixed load is added to the right hand side",
+        lambda problem: problem.addLoadToRHS(makeStateArray(problem, 1.0)),
+        isAddingLoad=True,
+    ),
+    # ---- Solves, which use K and the PC ----
+    Event(
+        "solve",
+        "solve is called",
+        lambda problem: problem.solve(),
+        isJacobianStaleNonlinear=True,
+        isUpdatingJacobian=True,
+        isUpdatingPreconditioner=True,
+    ),
+    Event(
+        "solveWithFext",
+        "solve is called with an external force",
+        lambda problem: problem.solve(Fext=makeStateArray(problem, 1.0)),
+        isJacobianStaleNonlinear=True,
+        isUpdatingJacobian=True,
+        isUpdatingPreconditioner=True,
+    ),
+    Event(
+        "solveForward",
+        "solveForward is called",
+        lambda problem: problem.solveForward(
+            makeStateArray(problem, 1.0), makeStateArray(problem, 0.0)
+        ),
+        isUpdatingJacobian=True,
+        isUpdatingPreconditioner=True,
+    ),
+    Event(
+        "solveAdjoint",
+        "solveAdjoint is called",
+        lambda problem: problem.solveAdjoint(
+            makeStateArray(problem, 1.0), makeStateArray(problem, 0.0)
+        ),
+        isUpdatingJacobian=True,
+        isUpdatingPreconditioner=True,
+    ),
+    Event(
+        "evalFunctionsSens",
+        "evalFunctionsSens is called",
+        lambda problem: problem.evalFunctionsSens({}),
+        isUpdatingJacobian=True,
+        isUpdatingPreconditioner=True,
+    ),
+    Event(
+        "updateJacobian",
+        "updateJacobian is called",
+        lambda problem: problem.updateJacobian(),
+        isUpdatingJacobian=True,
+    ),
+    Event(
+        "updatePreconditioner",
+        "updatePreconditioner is called",
+        lambda problem: problem.updatePreconditioner(),
+        isUpdatingPreconditioner=True,
+    ),
+    # ---- Evaluations, which use neither ----
+    Event(
+        "evalFunctions",
+        "evalFunctions is called",
+        lambda problem: problem.evalFunctions({}),
+    ),
+    Event(
+        "getJacobian",
+        "getJacobian is called",
+        lambda problem: problem.getJacobian(),
+    ),
+    Event(
+        "getResidual",
+        "getResidual is called",
+        lambda problem: problem.getResidual(makeStateArray(problem, 0.0)),
+    ),
+    Event(
+        "getResidualAtOtherLoadScale",
+        "getResidual is called at a load scale other than the problem's",
+        lambda problem: problem.getResidual(
+            makeStateArray(problem, 0.0), loadScale=OTHER_LOAD_SCALE
+        ),
+    ),
+    Event(
+        "getResidualWithFext",
+        "getResidual is called with an external force",
+        lambda problem: problem.getResidual(
+            makeStateArray(problem, 0.0), Fext=makeStateArray(problem, 1.0)
+        ),
+    ),
+    Event(
+        "getForces",
+        "getForces is called",
+        lambda problem: problem.getForces(
+            makeStateArray(problem, 0.0), makeStateArray(problem, 0.0)
+        ),
+    ),
+    Event(
+        "getForcesWithFext",
+        "getForces is called with an external force",
+        lambda problem: problem.getForces(
+            makeStateArray(problem, 0.0),
+            makeStateArray(problem, 0.0),
+            Fext=makeStateArray(problem, 1.0),
+        ),
+    ),
+    # ---- Options ----
+    Event(
+        "setTolerance",
+        "the absolute linear solver tolerance is set",
+        lambda problem: problem.setOption("L2Convergence", 1e-12),
+    ),
+    Event(
+        "setRelativeTolerance",
+        "the relative linear solver tolerance is set",
+        lambda problem: problem.setOption("L2ConvergenceRel", 1e-10),
+    ),
+    Event(
+        "setPrintTiming",
+        "the printTiming option is set",
+        lambda problem: problem.setOption("printTiming", False),
+    ),
+    Event(
+        "setPrintLevel",
+        "the printLevel option is set",
+        lambda problem: problem.setOption("printLevel", 0),
+    ),
+    Event(
+        "rebuildSolver",
+        "an option that rebuilds the solver is set",
+        lambda problem: problem.setOption("subSpaceSize", REBUILT_SUBSPACE_SIZE),
+        isRebuildingSolver=True,
+    ),
+]
+
+
+def getProblemType(isNonlinear):
+    """Return "nonlinear" or "linear", for docstrings and messages."""
+    return "nonlinear" if isNonlinear else "linear"
+
+
+def addEventTests(testClass, isNonlinear, makeTest):
+    """Add a test_<event name> method to testClass for every event in EVENTS.
+
+    makeTest(event, isNonlinear) returns the test function, with its docstring already set.
+    """
+    for event in EVENTS:
+        testFunction = makeTest(event, isNonlinear)
+        testFunction.__name__ = f"test_{event.name}"
+        setattr(testClass, testFunction.__name__, testFunction)
+
+
+def makeInvalidationTest(event, isNonlinear):
+    """Make a test that the event marks K and the PC out of date exactly when the update rules say it should."""
+    isMarkingStale = event.isMarkingJacobianStale(isNonlinear)
+    expectedCount = int(isMarkingStale)
+    problemType = getProblemType(isNonlinear)
+
+    def test(self):
+        problem = makeUpToDateProblem(isNonlinear)
+        event.apply(problem)
+        with countExpensiveCalls(problem) as counts:
+            problem.updateJacobian()
+            problem.updatePreconditioner()
+        if isMarkingStale:
+            reason = (
+                f"{event.name} should mark K out of date on a {problemType} problem"
+            )
+        else:
+            reason = (
+                f"{event.name} should not mark K out of date on a {problemType} problem"
+            )
+        self.assertEqual(
+            counts.numAssemblies,
+            expectedCount,
+            f"{reason}, but the next updateJacobian() made {counts.numAssemblies} assemblies",
+        )
+        self.assertEqual(
+            counts.numFactorizations,
+            expectedCount,
+            f"{reason}, but the next updatePreconditioner() made {counts.numFactorizations} factorizations",
+        )
+
+    outcome = (
+        "reassembles K and refactors the PC" if isMarkingStale else "recomputes nothing"
+    )
+    test.__doc__ = (
+        f"Given an up-to-date {problemType} problem,\n"
+        f"when {event.description},\n"
+        f"then the next updateJacobian() and updatePreconditioner() {outcome}."
+    )
+    return test
+
+
+class LinearInvalidationTest(unittest.TestCase):
+    """Whether each event marks the Jacobian and preconditioner of a linear problem out of date."""
+
+    N_PROCS = 1
+
+
+class NonlinearInvalidationTest(unittest.TestCase):
+    """Whether each event marks the Jacobian and preconditioner of a nonlinear problem out of date."""
+
+    N_PROCS = 1
+
+
+addEventTests(LinearInvalidationTest, False, makeInvalidationTest)
+addEventTests(NonlinearInvalidationTest, True, makeInvalidationTest)
+
+
+class RepeatedSolveTest(unittest.TestCase):
     """Regression test for smdogroup/tacs#501, run on two ranks to cover the parallel path."""
 
     N_PROCS = 2
@@ -149,12 +575,6 @@ class GetResidualLoadScaleTest(unittest.TestCase):
 
         np.testing.assert_allclose(resVec.getArray(), referenceArray)
         np.testing.assert_allclose(resArray, referenceArray)
-
-
-# Factor applied to a problem's node coordinates to give it a different Jacobian
-NODE_SCALE = 1.1
-# Factor applied to the design variables (shell thicknesses) to give a problem a different Jacobian
-DV_SCALE = 1.01
 
 
 def getJacobianArrays(problem):
@@ -225,17 +645,6 @@ class GetJacobianTest(unittest.TestCase):
         self.assertEqual(counts.numFactorizations, 0)
         for blockBefore, blockAfter in zip(jacobianBefore, jacobianAfter, strict=True):
             np.testing.assert_array_equal(blockAfter, blockBefore)
-
-
-# Traction applied to the plate, in the global frame
-TRACTION = np.array([0.0, 0.0, PRESSURE])
-# Perturbation added to every state to give a nonlinear problem a different Jacobian
-STATE_PERTURBATION = 1.0e-4
-# Nastran IDs of the debug plate's elements, and of a free node to apply a point load at
-ELEMENT_IDS = [1, 2, 3, 4]
-FREE_NODE_ID = 9
-# Unit force in z for a 6-DOF shell node
-UNIT_Z_FORCE = np.array([0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
 
 
 class JacobianReuseMachine(RuleBasedStateMachine):
