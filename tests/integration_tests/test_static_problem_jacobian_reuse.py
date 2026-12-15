@@ -486,40 +486,53 @@ def makeInvalidationTest(event, isNonlinear):
     """Make a test that the event marks K and the PC out of date exactly when the update rules say it should."""
     isMarkingStale = event.isMarkingJacobianStale(isNonlinear)
     expectedCount = int(isMarkingStale)
+    # Only rebuilding the solver marks the PC out of date directly; otherwise the PC follows K's reassembly
+    expectedPcOnlyCount = int(event.isRebuildingSolver)
+    # A nonlinear solve with an external force runs Newton iterations, which may leave a lagged PC out of date
+    isPcOnlyCountFlexible = isNonlinear and event.name == "solveWithFext"
     problemType = getProblemType(isNonlinear)
 
     def test(self):
         problem = makeUpToDateProblem(isNonlinear)
         event.apply(problem)
+        with countExpensiveCalls(problem) as pcOnlyCounts:
+            problem.updatePreconditioner()
+        if not isPcOnlyCountFlexible:
+            pcVerb = "should" if event.isRebuildingSolver else "should not"
+            self.assertEqual(
+                pcOnlyCounts.numFactorizations,
+                expectedPcOnlyCount,
+                f"{event.name} {pcVerb} mark the PC out of date on its own on a {problemType} problem, but "
+                f"updatePreconditioner() alone made {pcOnlyCounts.numFactorizations} factorization(s)",
+            )
+
         with countExpensiveCalls(problem) as counts:
             problem.updateJacobian()
             problem.updatePreconditioner()
-        if isMarkingStale:
-            reason = (
-                f"{event.name} should mark K out of date on a {problemType} problem"
-            )
-        else:
-            reason = (
-                f"{event.name} should not mark K out of date on a {problemType} problem"
-            )
+        verb = "should" if isMarkingStale else "should not"
+        reason = f"{event.name} {verb} mark K out of date on a {problemType} problem"
         self.assertEqual(
             counts.numAssemblies,
             expectedCount,
-            f"{reason}, but the next updateJacobian() made {counts.numAssemblies} assemblies",
+            f"{reason}, but the next updateJacobian() made {counts.numAssemblies} assembly(ies)",
         )
         self.assertEqual(
             counts.numFactorizations,
             expectedCount,
-            f"{reason}, but the next updatePreconditioner() made {counts.numFactorizations} factorizations",
+            f"{reason}, but the next updatePreconditioner() made {counts.numFactorizations} factorization(s)",
         )
 
+    pcOutcome = (
+        "refactors the PC" if event.isRebuildingSolver else "does not refactor the PC"
+    )
     outcome = (
-        "reassembles K and refactors the PC" if isMarkingStale else "recomputes nothing"
+        "reassemble K and refactor the PC" if isMarkingStale else "recompute nothing"
     )
     test.__doc__ = (
         f"Given an up-to-date {problemType} problem,\n"
         f"when {event.description},\n"
-        f"then the next updateJacobian() and updatePreconditioner() {outcome}."
+        f"then updatePreconditioner() on its own {pcOutcome}, and the next updateJacobian() and "
+        f"updatePreconditioner() {outcome}."
     )
     return test
 
@@ -558,23 +571,31 @@ def makeJacobianUpdateTest(event, isNonlinear):
     expectedCount = int(event.isUpdatingJacobian) + event.numSolverSetupAssemblies
     isAtLeast = isVariableWorkSolve(event, isNonlinear)
     problemType = getProblemType(isNonlinear)
+    if event.isUpdatingJacobian:
+        outcome = "reassembles K"
+    elif event.numSolverSetupAssemblies > 0:
+        outcome = (
+            f"assembles K exactly {event.numSolverSetupAssemblies} times while building the new solver, "
+            "which does not count as bringing K up to date"
+        )
+    else:
+        outcome = "does not reassemble K"
 
     def test(self):
         problem = makeUpToDateProblem(isNonlinear)
         EVENTS_BY_NAME["setDesignVars"].apply(problem)
         with countExpensiveCalls(problem) as counts:
             event.apply(problem)
-        verb = "should" if event.isUpdatingJacobian else "should not"
+        expectation = f"at least {expectedCount}" if isAtLeast else f"{expectedCount}"
         assertAtLeastOrExactly(
             self,
             counts.numAssemblies,
             expectedCount,
             isAtLeast,
-            f"{event.name} {verb} reassemble an out-of-date K on a {problemType} problem, "
-            f"but it made {counts.numAssemblies} assemblies",
+            f"on a {problemType} problem whose K is out of date, {event.name} should make {expectation} "
+            f"assembly(ies) (it {outcome}), but it made {counts.numAssemblies}",
         )
 
-    outcome = "reassembles K" if event.isUpdatingJacobian else "does not reassemble K"
     test.__doc__ = (
         f"Given a {problemType} problem whose K is out of date,\n"
         f"when {event.description},\n"
