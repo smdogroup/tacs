@@ -20,6 +20,25 @@ def generateTestFailMessage(element, transform, matType=None):
     return message
 
 
+def compute_strain_energy(element, xpts, state):
+    """Return the strain energy of a single-element model with the given nodes and nodal state."""
+    num_nodes = element.getNumNodes()
+    creator = TACS.Creator(MPI.COMM_SELF, element.getVarsPerNode())
+    creator.setGlobalConnectivity(
+        num_nodes,
+        np.array([0, num_nodes], dtype=np.intc),
+        np.arange(num_nodes, dtype=np.intc),
+        np.zeros(1, dtype=np.intc),
+    )
+    creator.setElements([element])
+    creator.setNodes(xpts.ravel())
+    assembler = creator.createTACS()
+    state_vec = assembler.createVec()
+    state_vec.getArray()[:] = state.ravel()
+    assembler.setVariables(state_vec)
+    return assembler.evalEnergies()[1]
+
+
 class ElementTest(unittest.TestCase):
     def setUp(self):
         max_nodes = 64
@@ -335,45 +354,39 @@ class ElementTest(unittest.TestCase):
                                         ),
                                     )
 
-    def test_natural_transform_rotation_invariance(self):
+    def test_rotation_invariance(self):
         """
-        Given a warped Quad4Shell element that uses the natural transform,
-        when its nodes and state variables are rigidly rotated,
+        Given each shell element and transform with an isotropic material,
+        when the element's nodes and state variables are rigidly rotated,
         then its strain energy is unchanged.
         """
-        element = elements.Quad4Shell(elements.ShellNaturalTransform(), self.con)
-        num_nodes = element.getNumNodes()
-        creator = TACS.Creator(MPI.COMM_SELF, element.getVarsPerNode())
-        creator.setGlobalConnectivity(
-            num_nodes,
-            np.array([0, num_nodes], dtype=np.intc),
-            np.arange(num_nodes, dtype=np.intc),
-            np.zeros(1, dtype=np.intc),
-        )
-        creator.setElements([element])
-        creator.setNodes(self.xpts[: 3 * num_nodes])
-        assembler = creator.createTACS()
-        nodes = assembler.createNodeVec()
-        assembler.getNodes(nodes)
-        state = assembler.createVec()
-
-        def compute_strain_energy(xpts, state_vars):
-            nodes.getArray()[:] = xpts.ravel()
-            assembler.setNodes(nodes)
-            state.getArray()[:] = state_vars.ravel()
-            assembler.setVariables(state)
-            return assembler.evalEnergies()[1]
-
-        xpts = nodes.getArray().reshape(-1, 3).copy()
-        # Nodal displacements and rotations are 3-vectors that rotate with the geometry
-        state_vars = self.vars[: state.getArray().size].reshape(-1, 3)
         rotation = Rotation.from_euler("xyz", [0.3, -0.7, 1.1]).as_matrix()
+        for transform in self.transforms:
+            with self.subTest(transform=transform):
+                for element_handle in self.elements:
+                    with self.subTest(element=element_handle):
+                        element = element_handle(transform, self.con)
+                        num_nodes = element.getNumNodes()
+                        vars_per_node = element.getVarsPerNode()
+                        xpts = self.xpts[: 3 * num_nodes].reshape(-1, 3)
+                        state = self.vars[: num_nodes * vars_per_node].reshape(
+                            -1, vars_per_node
+                        )
+                        # Displacements and rotations are 3-vectors, temperature is a scalar
+                        rotated_state = state.copy()
+                        rotated_state[:, 0:3] = state[:, 0:3] @ rotation.T
+                        rotated_state[:, 3:6] = state[:, 3:6] @ rotation.T
 
-        energy = compute_strain_energy(xpts, state_vars)
-        rotated_energy = compute_strain_energy(
-            xpts @ rotation.T, state_vars @ rotation.T
-        )
-        np.testing.assert_allclose(rotated_energy, energy, rtol=1e-10)
+                        energy = compute_strain_energy(element, xpts, state)
+                        rotated_energy = compute_strain_energy(
+                            element, xpts @ rotation.T, rotated_state
+                        )
+                        np.testing.assert_allclose(
+                            rotated_energy,
+                            energy,
+                            rtol=1e-10,
+                            err_msg=generateTestFailMessage(element, transform),
+                        )
 
 
 if __name__ == "__main__":
