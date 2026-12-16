@@ -1,6 +1,8 @@
 import unittest
 
 import numpy as np
+from mpi4py import MPI
+from scipy.spatial.transform import Rotation
 
 from tacs import TACS, constitutive, elements
 
@@ -332,6 +334,46 @@ class ElementTest(unittest.TestCase):
                                             matType=matrix_type,
                                         ),
                                     )
+
+    def test_natural_transform_rotation_invariance(self):
+        """
+        Given a warped Quad4Shell element that uses the natural transform,
+        when its nodes and state variables are rigidly rotated,
+        then its strain energy is unchanged.
+        """
+        element = elements.Quad4Shell(elements.ShellNaturalTransform(), self.con)
+        num_nodes = element.getNumNodes()
+        creator = TACS.Creator(MPI.COMM_SELF, element.getVarsPerNode())
+        creator.setGlobalConnectivity(
+            num_nodes,
+            np.array([0, num_nodes], dtype=np.intc),
+            np.arange(num_nodes, dtype=np.intc),
+            np.zeros(1, dtype=np.intc),
+        )
+        creator.setElements([element])
+        creator.setNodes(self.xpts[: 3 * num_nodes])
+        assembler = creator.createTACS()
+        nodes = assembler.createNodeVec()
+        assembler.getNodes(nodes)
+        state = assembler.createVec()
+
+        def compute_strain_energy(xpts, state_vars):
+            nodes.getArray()[:] = xpts.ravel()
+            assembler.setNodes(nodes)
+            state.getArray()[:] = state_vars.ravel()
+            assembler.setVariables(state)
+            return assembler.evalEnergies()[1]
+
+        xpts = nodes.getArray().reshape(-1, 3).copy()
+        # Nodal displacements and rotations are 3-vectors that rotate with the geometry
+        state_vars = self.vars[: state.getArray().size].reshape(-1, 3)
+        rotation = Rotation.from_euler("xyz", [0.3, -0.7, 1.1]).as_matrix()
+
+        energy = compute_strain_energy(xpts, state_vars)
+        rotated_energy = compute_strain_energy(
+            xpts @ rotation.T, state_vars @ rotation.T
+        )
+        np.testing.assert_allclose(rotated_energy, energy, rtol=1e-10)
 
 
 if __name__ == "__main__":
