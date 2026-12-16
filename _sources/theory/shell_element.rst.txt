@@ -323,13 +323,14 @@ Natural transform
 ^^^^^^^^^^^^^^^^^
 
 The second transformation method utilizes the first tangent direction captured via the parametrization of the shell.
-This tangent direction is always well defined and computed as
+Because :math:`\hat{\mathbf{n}}` is interpolated from the nodal normals, it is not in general exactly perpendicular to :math:`\mathbf{X}_{0,\xi_{1}}` within a curved or warped element.
+The normal component is therefore removed before normalizing, which keeps :math:`\mathbf{T}` orthonormal:
 
 .. math::
 
-    \mathbf{t}_{1} = \dfrac{\mathbf{X}_{0,\xi_{1}}}{|| \mathbf{X}_{0,\xi_{1}} ||_{2}}
+    \mathbf{t}_{1} = \dfrac{\mathbf{X}_{0,\xi_{1}} - \hat{\mathbf{n}}^{T}\mathbf{X}_{0,\xi_{1}} \hat{\mathbf{n}}}{||\mathbf{X}_{0,\xi_{1}} - \hat{\mathbf{n}}^{T}\mathbf{X}_{0,\xi_{1}} \hat{\mathbf{n}}||_{2}}
 
-The 2-direction is taken as the vector that completes the orthogonal basis
+The 2-direction is taken as the vector that completes the orthonormal basis
 
 .. math::
 

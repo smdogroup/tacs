@@ -241,10 +241,11 @@ The projection of the reference direction onto the shell surface takes the form<
 <section id="natural-transform">
 <h3>Natural transform<a class="headerlink" href="#natural-transform" title="Link to this heading">¶</a></h3>
 <p>The second transformation method utilizes the first tangent direction captured via the parametrization of the shell.
-This tangent direction is always well defined and computed as</p>
+Because <span class="math notranslate nohighlight">\(\hat{\mathbf{n}}\)</span> is interpolated from the nodal normals, it is not in general exactly perpendicular to <span class="math notranslate nohighlight">\(\mathbf{X}_{0,\xi_{1}}\)</span> within a curved or warped element.
+The normal component is therefore removed before normalizing, which keeps <span class="math notranslate nohighlight">\(\mathbf{T}\)</span> orthonormal:</p>
 <div class="math notranslate nohighlight">
-\[\mathbf{t}_{1} = \dfrac{\mathbf{X}_{0,\xi_{1}}}{|| \mathbf{X}_{0,\xi_{1}} ||_{2}}\]</div>
-<p>The 2-direction is taken as the vector that completes the orthogonal basis</p>
+\[\mathbf{t}_{1} = \dfrac{\mathbf{X}_{0,\xi_{1}} - \hat{\mathbf{n}}^{T}\mathbf{X}_{0,\xi_{1}} \hat{\mathbf{n}}}{||\mathbf{X}_{0,\xi_{1}} - \hat{\mathbf{n}}^{T}\mathbf{X}_{0,\xi_{1}} \hat{\mathbf{n}}||_{2}}\]</div>
+<p>The 2-direction is taken as the vector that completes the orthonormal basis</p>
 <div class="math notranslate nohighlight">
 \[\mathbf{t}_{2} = \hat{\mathbf{n}} \times \mathbf{t}_{1}\]</div>
 <p>Caution should be used when utilizing this transformation, since it will vary between shell elements depending on their orientation.
