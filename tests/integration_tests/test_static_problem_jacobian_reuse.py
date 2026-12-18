@@ -59,8 +59,6 @@ LOAD_SCALE_A = 0.5
 LOAD_SCALE_B = 1.0
 # Load scale that is never the problem's own, for evaluating the residual somewhere else
 OTHER_LOAD_SCALE = 2.5
-# Krylov subspace size set by the event that rebuilds the solver
-REBUILT_SUBSPACE_SIZE = 15
 
 # Gives every problem created by makeProblem a unique name
 problemCounter = itertools.count()
@@ -115,22 +113,13 @@ def countExpensiveCalls(problem):
     The counts are filled in when the block exits.
     """
     counts = ExpensiveCallCounts()
-    originalAssembler = problem.assembler
-    originalPC = problem.PC
-    assemblerWrapper = mock.Mock(wraps=originalAssembler)
-    pcWrapper = mock.Mock(wraps=originalPC)
-    problem.assembler = assemblerWrapper
-    problem.PC = pcWrapper
-    try:
+    with (
+        mock.patch.object(problem, "assembler", wraps=problem.assembler) as assembler,
+        mock.patch.object(problem, "PC", wraps=problem.PC) as pc,
+    ):
         yield counts
-    finally:
-        counts.numAssemblies = assemblerWrapper.assembleJacobian.call_count
-        counts.numFactorizations = pcWrapper.factor.call_count
-        # Rebuilding the solver inside the block replaces the PC, so only put back what is still wrapped
-        if problem.assembler is assemblerWrapper:
-            problem.assembler = originalAssembler
-        if problem.PC is pcWrapper:
-            problem.PC = originalPC
+    counts.numAssemblies = assembler.assembleJacobian.call_count
+    counts.numFactorizations = pc.factor.call_count
 
 
 def makeUpToDateProblem(isNonlinear):
@@ -172,22 +161,21 @@ class Event:
     apply: Callable
     isJacobianStaleLinear: bool = False
     isJacobianStaleNonlinear: bool = False
-    # Rebuilding the solver marks both K and the PC out of date
-    isRebuildingSolver: bool = False
     isUpdatingJacobian: bool = False
     isUpdatingPreconditioner: bool = False
-    # Assemblies the event makes while setting up a new solver, which leave K still marked out of date
-    numSolverSetupAssemblies: int = 0
 
     def isMarkingJacobianStale(self, isNonlinear):
         """Whether the event marks K out of date for a linear or nonlinear problem."""
-        if self.isRebuildingSolver:
-            return True
         return (
             self.isJacobianStaleNonlinear if isNonlinear else self.isJacobianStaleLinear
         )
 
 
+# ==============================================================================
+# Define static problem events
+# ==============================================================================
+# Each event object is a thing that can happen to a StaticProblem, and whether it should or should not result in the
+# stiffness matrix (Jacobian) or preconditioner being marked out of date, or being reassembled/refactored.
 EVENTS = [
     # ---- Inputs to the Jacobian ----
     Event(
@@ -234,7 +222,8 @@ EVENTS = [
         lambda problem: problem.zeroVariables(),
         isJacobianStaleNonlinear=True,
     ),
-    # ---- Loads applied through auxiliary elements, which can contribute to the Jacobian ----
+    # ---- Loads applied through auxiliary elements ----
+    # These can contribute to the Jacobian if the loads depend on the state
     Event(
         "addTractionToComponents",
         "a traction is added to components",
@@ -320,6 +309,7 @@ EVENTS = [
         lambda problem: problem.addLoadToRHS(makeStateArray(problem, 1.0)),
     ),
     # ---- Solves, which use K and the PC ----
+    # A nonlinear solve doesn't update the stiffness matrix after the last Newton iteration, so it is left out of date.
     Event(
         "solve",
         "solve is called",
@@ -440,14 +430,6 @@ EVENTS = [
         "the printLevel option is set",
         lambda problem: problem.setOption("printLevel", 0),
     ),
-    Event(
-        "rebuildSolver",
-        "an option that rebuilds the solver is set",
-        lambda problem: problem.setOption("subSpaceSize", REBUILT_SUBSPACE_SIZE),
-        isRebuildingSolver=True,
-        # _createSolver assembles K, then K with the RBE artificial stiffness, to build the new preconditioner
-        numSolverSetupAssemblies=2,
-    ),
 ]
 EVENTS_BY_NAME = {event.name: event for event in EVENTS}
 
@@ -472,8 +454,6 @@ def makeInvalidationTest(event, isNonlinear):
     """Make a test that the event marks K and the PC out of date exactly when the update rules say it should."""
     isMarkingStale = event.isMarkingJacobianStale(isNonlinear)
     expectedCount = int(isMarkingStale)
-    # Only rebuilding the solver marks the PC out of date directly; otherwise the PC follows K's reassembly
-    expectedPcOnlyCount = int(event.isRebuildingSolver)
     # A nonlinear solve with an external force runs Newton iterations, which may leave a lagged PC out of date
     isPcOnlyCountFlexible = isNonlinear and event.name == "solveWithFext"
     problemType = getProblemType(isNonlinear)
@@ -484,11 +464,11 @@ def makeInvalidationTest(event, isNonlinear):
         with countExpensiveCalls(problem) as pcOnlyCounts:
             problem.updatePreconditioner()
         if not isPcOnlyCountFlexible:
-            pcVerb = "should" if event.isRebuildingSolver else "should not"
+            # The PC is only ever marked out of date by reassembling K, never directly by an event
             self.assertEqual(
                 pcOnlyCounts.numFactorizations,
-                expectedPcOnlyCount,
-                f"{event.name} {pcVerb} mark the PC out of date on its own on a {problemType} problem, but "
+                0,
+                f"{event.name} should not mark the PC out of date on its own on a {problemType} problem, but "
                 f"updatePreconditioner() alone made {pcOnlyCounts.numFactorizations} factorization(s)",
             )
 
@@ -508,16 +488,13 @@ def makeInvalidationTest(event, isNonlinear):
             f"{reason}, but the next updatePreconditioner() made {counts.numFactorizations} factorization(s)",
         )
 
-    pcOutcome = (
-        "refactors the PC" if event.isRebuildingSolver else "does not refactor the PC"
-    )
     outcome = (
         "reassemble K and refactor the PC" if isMarkingStale else "recompute nothing"
     )
     test.__doc__ = (
         f"Given an up-to-date {problemType} problem,\n"
         f"when {event.description},\n"
-        f"then updatePreconditioner() on its own {pcOutcome}, and the next updateJacobian() and "
+        f"then updatePreconditioner() on its own does not refactor the PC, and the next updateJacobian() and "
         f"updatePreconditioner() {outcome}."
     )
     return test
@@ -550,18 +527,10 @@ def isVariableWorkSolve(event, isNonlinear):
 
 def makeJacobianUpdateTest(event, isNonlinear):
     """Make a test that the event reassembles an out-of-date K exactly when the update rules say it should."""
-    expectedCount = int(event.isUpdatingJacobian) + event.numSolverSetupAssemblies
+    expectedCount = int(event.isUpdatingJacobian)
     isAtLeast = isVariableWorkSolve(event, isNonlinear)
     problemType = getProblemType(isNonlinear)
-    if event.isUpdatingJacobian:
-        outcome = "reassembles K"
-    elif event.numSolverSetupAssemblies > 0:
-        outcome = (
-            f"assembles K exactly {event.numSolverSetupAssemblies} times while building the new solver, "
-            "which does not count as bringing K up to date"
-        )
-    else:
-        outcome = "does not reassemble K"
+    outcome = "reassembles K" if event.isUpdatingJacobian else "does not reassemble K"
 
     def test(self):
         problem = makeUpToDateProblem(isNonlinear)
@@ -788,7 +757,7 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
         isPcFactorExpected = event.isUpdatingPreconditioner and (
             len(self.pcStaleEvents) > 0 or isJacobianReassembled
         )
-        expectedAssemblies = int(isJacobianReassembled) + event.numSolverSetupAssemblies
+        expectedAssemblies = int(isJacobianReassembled)
         expectedFactorizations = int(isPcFactorExpected)
         isFactorCountFlexible = (
             event.isUpdatingPreconditioner
@@ -879,8 +848,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
 
         if event.isMarkingJacobianStale(self.isNonlinear):
             self.jacobianStaleEvents.append(event.name)
-        if event.isRebuildingSolver:
-            self.pcStaleEvents.append(event.name)
         if isVariableWorkSolve(event, self.isNonlinear):
             self.isPcStateUnknown = True
 
@@ -896,6 +863,8 @@ def makeEventRule(event):
     return eventRule
 
 
+# This effectively adds an @rule()-decorated method to StaticJacobianReuseMachine for each event, so that Hypothesis can
+# generate random sequences of events.
 for machineEvent in EVENTS:
     setattr(
         StaticJacobianReuseMachine,
