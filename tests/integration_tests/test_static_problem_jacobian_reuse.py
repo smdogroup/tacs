@@ -64,8 +64,14 @@ OTHER_LOAD_SCALE = 2.5
 problemCounter = itertools.count()
 
 
-def makeElemCallBack(isNonlinear):
-    """Return a pyTACS element callback creating linear or nonlinear isotropic aluminium shells."""
+@functools.cache
+def makeFeaAssembler(isNonlinear):
+    """Create (once per element type) a pyTACS assembler for the debug plate with a GRAV load set added."""
+    bdfInfo = read_bdf(BDF_FILE, xref=False, debug=False)
+    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, ACCELERATION, [0.0, 0.0, -1.0])
+    feaAssembler = pytacs.pyTACS(bdfInfo, comm=MPI.COMM_WORLD)
+
+    # Linear or nonlinear isotropic aluminium shells
     shellClass = elements.Quad4NonlinearShell if isNonlinear else elements.Quad4Shell
 
     def elemCallBack(dvNum, compID, compDescript, elemDescripts, globalDVs, **kwargs):
@@ -74,16 +80,7 @@ def makeElemCallBack(isNonlinear):
         transform = elements.ShellRefAxisTransform(np.array([0.0, 1.0, 0.0]))
         return shellClass(transform, con)
 
-    return elemCallBack
-
-
-@functools.cache
-def makeFeaAssembler(isNonlinear):
-    """Create (once per element type) a pyTACS assembler for the debug plate with a GRAV load set added."""
-    bdfInfo = read_bdf(BDF_FILE, xref=False, debug=False)
-    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, ACCELERATION, [0.0, 0.0, -1.0])
-    feaAssembler = pytacs.pyTACS(bdfInfo, comm=MPI.COMM_WORLD)
-    feaAssembler.initialize(makeElemCallBack(isNonlinear))
+    feaAssembler.initialize(elemCallBack)
     return feaAssembler
 
 
@@ -145,12 +142,6 @@ def getAllCompIDs(problem):
     return makeFeaAssembler(problem.isNonlinear).selectCompIDs()
 
 
-def setNewLoadScale(problem):
-    """Set a load scale different from the problem's current one."""
-    currentScale = problem.getLoadScale()
-    problem.setLoadScale(LOAD_SCALE_A if currentScale != LOAD_SCALE_A else LOAD_SCALE_B)
-
-
 @dataclasses.dataclass(frozen=True)
 class Event:
     """Something done to a StaticProblem, and how it should interact with the Jacobian (K) and preconditioner (PC).
@@ -203,7 +194,9 @@ EVENTS = [
     Event(
         "setLoadScaleToNewValue",
         "setLoadScale is called with a new value",
-        setNewLoadScale,
+        lambda problem: problem.setLoadScale(
+            LOAD_SCALE_A if problem.getLoadScale() != LOAD_SCALE_A else LOAD_SCALE_B
+        ),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
     ),
