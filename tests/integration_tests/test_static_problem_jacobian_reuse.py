@@ -94,6 +94,10 @@ def makeProblem(isNonlinear):
     problem.addPressureToComponents(feaAssembler.selectCompIDs(), PRESSURE)
     # A function, so that evalFunctionsSens has an adjoint to solve
     problem.addFunction("mass", functions.StructuralMass)
+    if isNonlinear:
+        # Make sure the nonlinear solver refactors the preconditioner every time it reassembles the Jacobian, to remove
+        # any possible lag between them. This makes the tests simpler.
+        problem.nonlinearSolver.innerSolver.setOption("MaxLinIters", -1)
     return problem
 
 
@@ -454,8 +458,6 @@ def makeInvalidationTest(event, isNonlinear):
     """Make a test that the event marks K and the PC out of date exactly when the update rules say it should."""
     isMarkingStale = event.isMarkingJacobianStale(isNonlinear)
     expectedCount = int(isMarkingStale)
-    # A nonlinear solve with an external force runs Newton iterations, which may leave a lagged PC out of date
-    isPcOnlyCountFlexible = isNonlinear and event.name == "solveWithFext"
     problemType = getProblemType(isNonlinear)
 
     def test(self):
@@ -463,14 +465,13 @@ def makeInvalidationTest(event, isNonlinear):
         event.apply(problem)
         with countExpensiveCalls(problem) as pcOnlyCounts:
             problem.updatePreconditioner()
-        if not isPcOnlyCountFlexible:
-            # The PC is only ever marked out of date by reassembling K, never directly by an event
-            self.assertEqual(
-                pcOnlyCounts.numFactorizations,
-                0,
-                f"{event.name} should not mark the PC out of date on its own on a {problemType} problem, but "
-                f"updatePreconditioner() alone made {pcOnlyCounts.numFactorizations} factorization(s)",
-            )
+        # The PC is only ever marked out of date by reassembling K, never directly by an event
+        self.assertEqual(
+            pcOnlyCounts.numFactorizations,
+            0,
+            f"{event.name} should not mark the PC out of date on its own on a {problemType} problem, but "
+            f"updatePreconditioner() alone made {pcOnlyCounts.numFactorizations} factorization(s)",
+        )
 
         with countExpensiveCalls(problem) as counts:
             problem.updateJacobian()
@@ -747,8 +748,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
         # Names of all events since K or the PC was last updated, for reporting unnecessary updates
         self.eventsSinceJacobianUpdate = []
         self.eventsSincePcUpdate = []
-        # The Newton solver may skip its last PC update, so after a nonlinear solve the PC's state is not known
-        self.isPcStateUnknown = False
 
     def applyEvent(self, event):
         """Apply the event, check its assemblies and factorizations against the model, then update the model."""
@@ -759,11 +758,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
         )
         expectedAssemblies = int(isJacobianReassembled)
         expectedFactorizations = int(isPcFactorExpected)
-        isFactorCountFlexible = (
-            event.isUpdatingPreconditioner
-            and self.isPcStateUnknown
-            and not isPcFactorExpected
-        )
 
         with countExpensiveCalls(self.problem) as counts:
             event.apply(self.problem)
@@ -773,7 +767,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
             counts,
             expectedAssemblies,
             expectedFactorizations,
-            isFactorCountFlexible,
         )
         self.updateModel(event, isJacobianReassembled, isPcFactorExpected)
 
@@ -783,7 +776,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
         counts,
         expectedAssemblies,
         expectedFactorizations,
-        isFactorCountFlexible,
     ):
         """Assert the event's assemblies and factorizations match the model, with a message naming the cause."""
         isAtLeast = isVariableWorkSolve(event, self.isNonlinear)
@@ -813,11 +805,7 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
                 f"{event.name} did not refactor the PC, but it should have been out of date because of: "
                 f"{', '.join(reasons)}"
             )
-        elif (
-            counts.numFactorizations > expectedFactorizations
-            and not isAtLeast
-            and not (isFactorCountFlexible and counts.numFactorizations == 1)
-        ):
+        elif counts.numFactorizations > expectedFactorizations and not isAtLeast:
             problems.append(
                 f"{event.name} made {counts.numFactorizations} factorizations, expected {expectedFactorizations}; no "
                 f"event since the PC was last factored should have marked it out of date: "
@@ -829,9 +817,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
 
     def updateModel(self, event, isJacobianReassembled, isPcFactorExpected):
         """Update the model of what is out of date after the event."""
-        isPcFactored = isPcFactorExpected or (
-            event.isUpdatingPreconditioner and self.isPcStateUnknown
-        )
         if isJacobianReassembled:
             self.jacobianStaleEvents = []
             self.eventsSinceJacobianUpdate = []
@@ -839,17 +824,14 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
                 self.pcStaleEvents.append(f"K reassembled by {event.name}")
         else:
             self.eventsSinceJacobianUpdate.append(event.name)
-        if isPcFactored:
+        if isPcFactorExpected:
             self.pcStaleEvents = []
             self.eventsSincePcUpdate = []
-            self.isPcStateUnknown = False
         else:
             self.eventsSincePcUpdate.append(event.name)
 
         if event.isMarkingJacobianStale(self.isNonlinear):
             self.jacobianStaleEvents.append(event.name)
-        if isVariableWorkSolve(event, self.isNonlinear):
-            self.isPcStateUnknown = True
 
 
 def makeEventRule(event):
