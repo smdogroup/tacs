@@ -20,7 +20,7 @@ from unittest import mock
 
 import numpy as np
 from hypothesis import settings
-from hypothesis.stateful import RuleBasedStateMachine, precondition, rule
+from hypothesis.stateful import RuleBasedStateMachine, rule
 from mpi4py import MPI
 from pyNastran.bdf.bdf import read_bdf
 
@@ -162,8 +162,7 @@ def setNewLoadScale(problem):
 class Event:
     """Something done to a StaticProblem, and how it should interact with the Jacobian (K) and preconditioner (PC).
 
-    The flags encode the two update rule tables in the spec: which events mark K out of date, and which events
-    recompute K or the PC when they are out of date.
+    The flags encode which events mark K out of date, and which events recompute K or the PC when they are out of date.
     """
 
     # Short name, used for generated test names and in failure messages
@@ -177,8 +176,6 @@ class Event:
     isRebuildingSolver: bool = False
     isUpdatingJacobian: bool = False
     isUpdatingPreconditioner: bool = False
-    isAddingLoad: bool = False
-    isRemovingLoads: bool = False
     # Assemblies the event makes while setting up a new solver, which leave K still marked out of date
     numSolverSetupAssemblies: int = 0
 
@@ -246,7 +243,6 @@ EVENTS = [
         ),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "addTractionToElements",
@@ -256,7 +252,6 @@ EVENTS = [
         ),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "addPressureToComponents",
@@ -266,7 +261,6 @@ EVENTS = [
         ),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "addPressureToElements",
@@ -276,7 +270,6 @@ EVENTS = [
         ),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "addInertialLoad",
@@ -284,7 +277,6 @@ EVENTS = [
         lambda problem: problem.addInertialLoad(INERTIAL_ACCELERATION),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "addCentrifugalLoad",
@@ -292,7 +284,6 @@ EVENTS = [
         lambda problem: problem.addCentrifugalLoad(OMEGA, np.zeros(3)),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "addLoadFromBDF",
@@ -300,7 +291,6 @@ EVENTS = [
         lambda problem: problem.addLoadFromBDF(BDF_GRAV_LOAD_ID),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isAddingLoad=True,
     ),
     Event(
         "zeroLoads",
@@ -308,7 +298,6 @@ EVENTS = [
         lambda problem: problem.zeroLoads(),
         isJacobianStaleLinear=True,
         isJacobianStaleNonlinear=True,
-        isRemovingLoads=True,
     ),
     # ---- Fixed loads, which never enter the Jacobian ----
     Event(
@@ -317,7 +306,6 @@ EVENTS = [
         lambda problem: problem.addLoadToNodes(
             FREE_NODE_ID, UNIT_Z_FORCE, nastranOrdering=True
         ),
-        isAddingLoad=True,
     ),
     Event(
         "addLoadToComponents",
@@ -325,13 +313,11 @@ EVENTS = [
         lambda problem: problem.addLoadToComponents(
             getAllCompIDs(problem), UNIT_Z_FORCE
         ),
-        isAddingLoad=True,
     ),
     Event(
         "addLoadToRHS",
         "a fixed load is added to the right hand side",
         lambda problem: problem.addLoadToRHS(makeStateArray(problem, 1.0)),
-        isAddingLoad=True,
     ),
     # ---- Solves, which use K and the PC ----
     Event(
@@ -794,9 +780,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
         self.eventsSincePcUpdate = []
         # The Newton solver may skip its last PC update, so after a nonlinear solve the PC's state is not known
         self.isPcStateUnknown = False
-        # A nonlinear solve with no load at all hits a separate ZeroDivisionError in NewtonSolver, so track whether
-        # the problem has any load left
-        self.isLoaded = True
 
     def applyEvent(self, event):
         """Apply the event, check its assemblies and factorizations against the model, then update the model."""
@@ -900,10 +883,6 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
             self.pcStaleEvents.append(event.name)
         if isVariableWorkSolve(event, self.isNonlinear):
             self.isPcStateUnknown = True
-        if event.isAddingLoad:
-            self.isLoaded = True
-        if event.isRemovingLoads:
-            self.isLoaded = False
 
 
 def makeEventRule(event):
@@ -917,16 +896,12 @@ def makeEventRule(event):
     return eventRule
 
 
-def isSolveAllowed(machine):
-    """Whether the machine may run a plain solve, which on a nonlinear problem needs some load."""
-    return not machine.isNonlinear or machine.isLoaded
-
-
 for machineEvent in EVENTS:
-    machineRule = rule()(makeEventRule(machineEvent))
-    if machineEvent.name == "solve":
-        machineRule = precondition(isSolveAllowed)(machineRule)
-    setattr(StaticJacobianReuseMachine, machineEvent.name, machineRule)
+    setattr(
+        StaticJacobianReuseMachine,
+        machineEvent.name,
+        rule()(makeEventRule(machineEvent)),
+    )
 
 
 class TestLinearJacobianReuse(StaticJacobianReuseMachine.TestCase):
