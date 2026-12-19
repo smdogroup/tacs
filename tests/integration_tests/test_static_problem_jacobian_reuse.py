@@ -808,13 +808,7 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
                 f"K was last assembled should have marked it out of date: "
                 f"{', '.join(self.eventsSinceJacobianUpdate) or 'none'}"
             )
-        isPcMissOnlyFromJacobianMiss = (
-            counts.numAssemblies < expectedAssemblies and len(self.pcStaleEvents) == 0
-        )
-        if (
-            counts.numFactorizations < expectedFactorizations
-            and not isPcMissOnlyFromJacobianMiss
-        ):
+        if counts.numFactorizations < expectedFactorizations:
             reasons = self.pcStaleEvents + (
                 [f"K reassembled by {event.name}"] if expectedAssemblies > 0 else []
             )
@@ -862,8 +856,8 @@ def makeEventRule(event):
     return eventRule
 
 
-# This effectively adds an @rule()-decorated method to StaticJacobianReuseMachine for each event, so that Hypothesis can
-# generate random sequences of events.
+# This effectively adds an @rule()-decorated method to StaticJacobianReuseMachine for each event in EVENTS, so that
+# Hypothesis can generate random sequences of events.
 for machineEvent in EVENTS:
     setattr(
         StaticJacobianReuseMachine,
@@ -873,7 +867,7 @@ for machineEvent in EVENTS:
 
 
 class TestLinearJacobianReuse(StaticJacobianReuseMachine.TestCase):
-    """Run random call sequences on a linear problem against the update rules."""
+    """Run random event sequences on a linear problem against the update rules."""
 
     settings = settings(
         max_examples=200,
@@ -883,7 +877,7 @@ class TestLinearJacobianReuse(StaticJacobianReuseMachine.TestCase):
         database=None,
     )
 
-    def test_random_call_sequences(self):
+    def test_random_event_sequences(self):
         """Assert that random sequences of StaticProblem calls on a linear problem assemble and factor exactly when
         the update rules say they should.
 
@@ -900,7 +894,7 @@ class NonlinearStaticJacobianReuseMachine(StaticJacobianReuseMachine):
 
 
 class TestNonlinearJacobianReuse(NonlinearStaticJacobianReuseMachine.TestCase):
-    """Run random call sequences on a nonlinear problem against the update rules."""
+    """Run random event sequences on a nonlinear problem against the update rules."""
 
     settings = settings(
         max_examples=200,
@@ -910,7 +904,7 @@ class TestNonlinearJacobianReuse(NonlinearStaticJacobianReuseMachine.TestCase):
         database=None,
     )
 
-    def test_random_call_sequences(self):
+    def test_random_event_sequences(self):
         """Assert that random sequences of StaticProblem calls on a nonlinear problem assemble and factor exactly when
         the update rules say they should.
 
