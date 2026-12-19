@@ -37,7 +37,8 @@ BDF_GRAV_LOAD_ID = 1
 PRESSURE = 1.0
 # Acceleration used for inertial loads, both directly and through the BDF GRAV card
 ACCELERATION = 1.0e-2
-INERTIAL_ACCELERATION = np.array([0.0, 0.0, -ACCELERATION])
+GRAVITY_DIRECTION = np.array([0.0, 0.0, -1.0])
+INERTIAL_ACCELERATION = ACCELERATION * GRAVITY_DIRECTION
 # Angular velocity used for centrifugal loads, about the origin
 OMEGA = np.array([0.0, 0.0, 1.0])
 SHELL_THICKNESS = 0.01
@@ -68,7 +69,7 @@ problemCounter = itertools.count()
 def makeFeaAssembler(isNonlinear):
     """Create (once per element type) a pyTACS assembler for the debug plate with a GRAV load set added."""
     bdfInfo = read_bdf(BDF_FILE, xref=False, debug=False)
-    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, ACCELERATION, [0.0, 0.0, -1.0])
+    bdfInfo.add_grav(BDF_GRAV_LOAD_ID, ACCELERATION, GRAVITY_DIRECTION)
     feaAssembler = pytacs.pyTACS(bdfInfo, comm=MPI.COMM_WORLD)
 
     # Linear or nonlinear isotropic aluminium shells
@@ -92,8 +93,9 @@ def makeProblem(isNonlinear):
     # A function, so that evalFunctionsSens has an adjoint to solve
     problem.addFunction("mass", functions.StructuralMass)
     if isNonlinear:
-        # Make sure the nonlinear solver refactors the preconditioner every time it reassembles the Jacobian, to remove
-        # any possible lag between them. This makes the tests simpler.
+        # Make the nonlinear solver refactor the preconditioner every time it reassembles the Jacobian, so whether the
+        # PC is out of date after a solve is predictable. Lagging the PC behind K is legitimate, and the problem still
+        # flags it, but the tests' model of what is out of date can't predict when the solver chooses to do it.
         problem.nonlinearSolver.innerSolver.setOption("MaxLinIters", -1)
     return problem
 
@@ -106,6 +108,30 @@ class ExpensiveCallCounts:
     numFactorizations: int = 0
 
 
+class CallCountingProxy:
+    """Forwards every attribute to a target object, counting calls to one of its methods.
+
+    Used instead of a MagicMock with wraps=, which records every attribute access and call and made the state machines
+    several times slower.
+    """
+
+    def __init__(self, target, countedMethodName):
+        self._target = target
+        self._countedMethodName = countedMethodName
+        self.callCount = 0
+
+    def __getattr__(self, name):
+        attribute = getattr(self._target, name)
+        if name != self._countedMethodName:
+            return attribute
+
+        def countedMethod(*args, **kwargs):
+            self.callCount += 1
+            return attribute(*args, **kwargs)
+
+        return countedMethod
+
+
 @contextlib.contextmanager
 def countExpensiveCalls(problem):
     """Count the problem's Jacobian assemblies and preconditioner factorizations made inside the block.
@@ -114,13 +140,15 @@ def countExpensiveCalls(problem):
     The counts are filled in when the block exits.
     """
     counts = ExpensiveCallCounts()
+    assembler = CallCountingProxy(problem.assembler, "assembleJacobian")
+    pc = CallCountingProxy(problem.PC, "factor")
     with (
-        mock.patch.object(problem, "assembler", wraps=problem.assembler) as assembler,
-        mock.patch.object(problem, "PC", wraps=problem.PC) as pc,
+        mock.patch.object(problem, "assembler", assembler),
+        mock.patch.object(problem, "PC", pc),
     ):
         yield counts
-    counts.numAssemblies = assembler.assembleJacobian.call_count
-    counts.numFactorizations = pc.factor.call_count
+    counts.numAssemblies = assembler.callCount
+    counts.numFactorizations = pc.callCount
 
 
 def makeUpToDateProblem(isNonlinear):
@@ -130,6 +158,18 @@ def makeUpToDateProblem(isNonlinear):
     problem.updateJacobian()
     problem.updatePreconditioner()
     return problem
+
+
+def makeStaleJacobianProblem(isNonlinear):
+    """Create a solved problem whose K and PC were up to date until its design variables changed."""
+    problem = makeUpToDateProblem(isNonlinear)
+    problem.setDesignVars(problem.getDesignVars() * DV_SCALE)
+    return problem
+
+
+def getJacobianArrays(problem):
+    """Return the problem's Jacobian blocks as dense arrays."""
+    return [block.toarray() for block in problem.getJacobian()]
 
 
 def makeStateArray(problem, value):
@@ -159,8 +199,7 @@ class RepeatedSolveTest(unittest.TestCase):
         problem.solve()
         with countExpensiveCalls(problem) as counts:
             problem.solve()
-        self.assertEqual(counts.numAssemblies, 0)
-        self.assertEqual(counts.numFactorizations, 0)
+        self.assertEqual(counts, ExpensiveCallCounts())
 
 
 class GetResidualLoadScaleTest(unittest.TestCase):
@@ -168,33 +207,27 @@ class GetResidualLoadScaleTest(unittest.TestCase):
 
     def test_explicit_load_scale_matches_set_load_scale(self):
         """
-        Given a solved linear problem at a load scale of 0.5,
+        Given a solved linear problem,
         when getResidual is called with an explicit loadScale, writing into a TACS Vec and into a numpy array,
         then both results equal the residual computed after setLoadScale to that value,
-        and the problem's own load scale is still 0.5.
+        and the problem's own load scale is unchanged.
         """
         problem = makeProblem(isNonlinear=False)
-        problem.setLoadScale(0.5)
+        problem.setLoadScale(LOAD_SCALE_A)
         problem.solve()
 
         resVec = problem.assembler.createVec()
-        resArray = np.zeros(problem.getNumVariables(), dtype=problem.dtype)
-        problem.getResidual(res=resVec, loadScale=2.0)
-        problem.getResidual(res=resArray, loadScale=2.0)
-        self.assertEqual(problem.getLoadScale(), 0.5)
+        resArray = makeStateArray(problem, 0.0)
+        problem.getResidual(res=resVec, loadScale=OTHER_LOAD_SCALE)
+        problem.getResidual(res=resArray, loadScale=OTHER_LOAD_SCALE)
+        self.assertEqual(problem.getLoadScale(), LOAD_SCALE_A)
 
-        problem.setLoadScale(2.0)
-        referenceArray = np.zeros_like(resArray)
+        problem.setLoadScale(OTHER_LOAD_SCALE)
+        referenceArray = makeStateArray(problem, 0.0)
         problem.getResidual(res=referenceArray)
-        problem.setLoadScale(0.5)
 
         np.testing.assert_allclose(resVec.getArray(), referenceArray)
         np.testing.assert_allclose(resArray, referenceArray)
-
-
-def getJacobianArrays(problem):
-    """Return the problem's Jacobian blocks as dense arrays."""
-    return [block.toarray() for block in problem.getJacobian()]
 
 
 class SharedAssemblerTest(unittest.TestCase):
@@ -231,8 +264,7 @@ class SharedAssemblerTest(unittest.TestCase):
 
         with countExpensiveCalls(firstProblem) as counts:
             firstProblem.solve()
-        self.assertEqual(counts.numAssemblies, 0)
-        self.assertEqual(counts.numFactorizations, 0)
+        self.assertEqual(counts, ExpensiveCallCounts())
 
 
 class GetJacobianTest(unittest.TestCase):
@@ -252,8 +284,7 @@ class GetJacobianTest(unittest.TestCase):
         with countExpensiveCalls(problem) as counts:
             jacobianAfter = getJacobianArrays(problem)
 
-        self.assertEqual(counts.numAssemblies, 0)
-        self.assertEqual(counts.numFactorizations, 0)
+        self.assertEqual(counts, ExpensiveCallCounts())
         for blockBefore, blockAfter in zip(jacobianBefore, jacobianAfter, strict=True):
             np.testing.assert_array_equal(blockAfter, blockBefore)
 
@@ -277,16 +308,23 @@ class Event:
     # Completes "when ...", e.g. "setLoadScale is called with a new value"
     description: str
     apply: Callable
-    isJacobianStaleLinear: bool = False
-    isJacobianStaleNonlinear: bool = False
+    # K's inputs are split in two: the problem setup (design variables, nodes, load scale and loads applied through
+    # auxiliary elements), which K depends on for every problem, and the state, which K depends on only for a
+    # nonlinear problem
+    isChangingProblemSetup: bool = False
+    isChangingState: bool = False
     isUpdatingJacobian: bool = False
     isUpdatingPreconditioner: bool = False
 
     def isMarkingJacobianStale(self, isNonlinear):
-        """Whether the event marks K out of date for a linear or nonlinear problem."""
-        return (
-            self.isJacobianStaleNonlinear if isNonlinear else self.isJacobianStaleLinear
-        )
+        """Whether the event changes one of K's inputs for a linear or nonlinear problem, marking K out of date."""
+        return self.isChangingProblemSetup or (isNonlinear and self.isChangingState)
+
+    def isVariableWorkSolve(self, isNonlinear):
+        """Whether the event is a nonlinear solve, whose number of Newton iterations (and so updates) is not
+        predictable. These are the events that both change the state and update K.
+        """
+        return isNonlinear and self.isChangingState and self.isUpdatingJacobian
 
 
 EVENTS = [
@@ -297,8 +335,7 @@ EVENTS = [
         lambda problem: problem.setDesignVars(
             makeFeaAssembler(problem.isNonlinear).getOrigDesignVars() * DV_SCALE
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "setNodes",
@@ -306,8 +343,7 @@ EVENTS = [
         lambda problem: problem.setNodes(
             makeFeaAssembler(problem.isNonlinear).getOrigNodes() * NODE_SCALE
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "setLoadScaleToNewValue",
@@ -315,8 +351,7 @@ EVENTS = [
         lambda problem: problem.setLoadScale(
             LOAD_SCALE_A if problem.getLoadScale() != LOAD_SCALE_A else LOAD_SCALE_B
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "setLoadScaleToCurrentValue",
@@ -329,13 +364,13 @@ EVENTS = [
         lambda problem: problem.setVariables(
             makeStateArray(problem, STATE_PERTURBATION)
         ),
-        isJacobianStaleNonlinear=True,
+        isChangingState=True,
     ),
     Event(
         "zeroVariables",
         "zeroVariables is called",
         lambda problem: problem.zeroVariables(),
-        isJacobianStaleNonlinear=True,
+        isChangingState=True,
     ),
     # ---- Loads applied through auxiliary elements ----
     # These can contribute to the Jacobian if the loads depend on the state
@@ -345,8 +380,7 @@ EVENTS = [
         lambda problem: problem.addTractionToComponents(
             getAllCompIDs(problem), TRACTION
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "addTractionToElements",
@@ -354,8 +388,7 @@ EVENTS = [
         lambda problem: problem.addTractionToElements(
             ELEMENT_IDS, TRACTION, nastranOrdering=True
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "addPressureToComponents",
@@ -363,8 +396,7 @@ EVENTS = [
         lambda problem: problem.addPressureToComponents(
             getAllCompIDs(problem), PRESSURE
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "addPressureToElements",
@@ -372,36 +404,31 @@ EVENTS = [
         lambda problem: problem.addPressureToElements(
             ELEMENT_IDS, PRESSURE, nastranOrdering=True
         ),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "addInertialLoad",
         "an inertial load is added",
         lambda problem: problem.addInertialLoad(INERTIAL_ACCELERATION),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "addCentrifugalLoad",
         "a centrifugal load is added",
         lambda problem: problem.addCentrifugalLoad(OMEGA, np.zeros(3)),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "addLoadFromBDF",
         "a load set is added from the BDF",
         lambda problem: problem.addLoadFromBDF(BDF_GRAV_LOAD_ID),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     Event(
         "zeroLoads",
         "all loads are removed",
         lambda problem: problem.zeroLoads(),
-        isJacobianStaleLinear=True,
-        isJacobianStaleNonlinear=True,
+        isChangingProblemSetup=True,
     ),
     # ---- Fixed loads, which never enter the Jacobian ----
     Event(
@@ -424,12 +451,12 @@ EVENTS = [
         lambda problem: problem.addLoadToRHS(makeStateArray(problem, 1.0)),
     ),
     # ---- Solves, which use K and the PC ----
-    # A nonlinear solve doesn't update the stiffness matrix after the last Newton iteration, so it is left out of date.
+    # A solve changes the state, so on a nonlinear problem it leaves K out of date for the next update.
     Event(
         "solve",
         "solve is called",
         lambda problem: problem.solve(),
-        isJacobianStaleNonlinear=True,
+        isChangingState=True,
         isUpdatingJacobian=True,
         isUpdatingPreconditioner=True,
     ),
@@ -437,7 +464,7 @@ EVENTS = [
         "solveWithFext",
         "solve is called with an external force",
         lambda problem: problem.solve(Fext=makeStateArray(problem, 1.0)),
-        isJacobianStaleNonlinear=True,
+        isChangingState=True,
         isUpdatingJacobian=True,
         isUpdatingPreconditioner=True,
     ),
@@ -546,7 +573,6 @@ EVENTS = [
         lambda problem: problem.setOption("printLevel", 0),
     ),
 ]
-EVENTS_BY_NAME = {event.name: event for event in EVENTS}
 
 
 def getProblemType(isNonlinear):
@@ -560,11 +586,6 @@ def assertAtLeastOrExactly(testCase, count, expectedCount, isAtLeast, message):
         testCase.assertGreaterEqual(count, expectedCount, message)
     else:
         testCase.assertEqual(count, expectedCount, message)
-
-
-def isVariableWorkSolve(event, isNonlinear):
-    """Whether the event is a nonlinear solve, whose number of Newton iterations (and so updates) is not predictable."""
-    return isNonlinear and event.name in ("solve", "solveWithFext")
 
 
 # ==============================================================================
@@ -625,7 +646,7 @@ def makeJacobianInvalidationTest(event, isNonlinear):
 def makeJacobianUpdateTest(event, isNonlinear):
     """Generate a test that verifies whether the given event does or doesn't reassemble the Jacobian."""
     expectedCount = int(event.isUpdatingJacobian)
-    isAtLeast = isVariableWorkSolve(event, isNonlinear)
+    isAtLeast = event.isVariableWorkSolve(isNonlinear)
     problemType = getProblemType(isNonlinear)
     outcome = "reassembles K" if event.isUpdatingJacobian else "does not reassemble K"
 
@@ -635,8 +656,7 @@ def makeJacobianUpdateTest(event, isNonlinear):
         then K is reassembled if this event is supposed to update K, and not if it is not.
         A nonlinear solve may take several Newton iterations, so it must reassemble K at least once.
         """
-        problem = makeUpToDateProblem(isNonlinear)
-        EVENTS_BY_NAME["setDesignVars"].apply(problem)
+        problem = makeStaleJacobianProblem(isNonlinear)
         with countExpensiveCalls(problem) as counts:
             event.apply(problem)
         expectation = f"at least {expectedCount}" if isAtLeast else f"{expectedCount}"
@@ -655,7 +675,7 @@ def makeJacobianUpdateTest(event, isNonlinear):
 def makePreconditionerUpdateTest(event, isNonlinear):
     """Generate a test that verifies whether the given event does or doesn't refactor the preconditioner."""
     expectedCount = int(event.isUpdatingPreconditioner)
-    isAtLeast = isVariableWorkSolve(event, isNonlinear)
+    isAtLeast = event.isVariableWorkSolve(isNonlinear)
     problemType = getProblemType(isNonlinear)
 
     def test(self):
@@ -664,8 +684,7 @@ def makePreconditionerUpdateTest(event, isNonlinear):
         then the PC is refactored if this event is supposed to update the PC, and not if it is not.
         A nonlinear solve may take several Newton iterations, so it must refactor the PC at least once.
         """
-        problem = makeUpToDateProblem(isNonlinear)
-        EVENTS_BY_NAME["setDesignVars"].apply(problem)
+        problem = makeStaleJacobianProblem(isNonlinear)
         problem.updateJacobian()
         with countExpensiveCalls(problem) as counts:
             event.apply(problem)
@@ -778,34 +797,34 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
 
     def applyEvent(self, event):
         """Apply the event, check its assemblies and factorizations against the model, then update the model."""
-        isJacobianStale = len(self.jacobianStaleEvents) > 0
-        isJacobianReassembled = event.isUpdatingJacobian and isJacobianStale
-        isPcFactorExpected = event.isUpdatingPreconditioner and (
-            len(self.pcStaleEvents) > 0 or isJacobianReassembled
+        isAssemblyExpected = (
+            event.isUpdatingJacobian and len(self.jacobianStaleEvents) > 0
         )
-        expectedAssemblies = int(isJacobianReassembled)
-        expectedFactorizations = int(isPcFactorExpected)
+        # Reassembling K always puts the PC out of date
+        pcStaleReasons = list(self.pcStaleEvents)
+        if isAssemblyExpected:
+            pcStaleReasons.append(f"K reassembled by {event.name}")
+        isFactorizationExpected = (
+            event.isUpdatingPreconditioner and len(pcStaleReasons) > 0
+        )
 
         with countExpensiveCalls(self.problem) as counts:
             event.apply(self.problem)
 
         self.assertUpdatesMatchModel(
-            event,
-            counts,
-            expectedAssemblies,
-            expectedFactorizations,
+            event, counts, isAssemblyExpected, isFactorizationExpected, pcStaleReasons
         )
-        self.updateModel(event, isJacobianReassembled, isPcFactorExpected)
+        self.updateModel(
+            event, isAssemblyExpected, isFactorizationExpected, pcStaleReasons
+        )
 
     def assertUpdatesMatchModel(
-        self,
-        event,
-        counts,
-        expectedAssemblies,
-        expectedFactorizations,
+        self, event, counts, isAssemblyExpected, isFactorizationExpected, pcStaleReasons
     ):
         """Assert the event's assemblies and factorizations match the model, with a message naming the cause."""
-        isAtLeast = isVariableWorkSolve(event, self.isNonlinear)
+        expectedAssemblies = int(isAssemblyExpected)
+        expectedFactorizations = int(isFactorizationExpected)
+        isAtLeast = event.isVariableWorkSolve(self.isNonlinear)
         problems = []
         if counts.numAssemblies < expectedAssemblies:
             problems.append(
@@ -819,12 +838,9 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
                 f"{', '.join(self.eventsSinceJacobianUpdate) or 'none'}"
             )
         if counts.numFactorizations < expectedFactorizations:
-            reasons = self.pcStaleEvents + (
-                [f"K reassembled by {event.name}"] if expectedAssemblies > 0 else []
-            )
             problems.append(
                 f"{event.name} did not refactor the PC, but it should have been out of date because of: "
-                f"{', '.join(reasons)}"
+                f"{', '.join(pcStaleReasons)}"
             )
         elif counts.numFactorizations > expectedFactorizations and not isAtLeast:
             problems.append(
@@ -836,19 +852,20 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
             f"{getProblemType(self.isNonlinear)} problem: " + "; ".join(problems)
         )
 
-    def updateModel(self, event, isJacobianReassembled, isPcFactorExpected):
+    def updateModel(
+        self, event, isAssemblyExpected, isFactorizationExpected, pcStaleReasons
+    ):
         """Update the model of what should be out of date after an event."""
-        if isJacobianReassembled:
+        if isAssemblyExpected:
             self.jacobianStaleEvents = []
             self.eventsSinceJacobianUpdate = []
-            if not event.isUpdatingPreconditioner:
-                self.pcStaleEvents.append(f"K reassembled by {event.name}")
         else:
             self.eventsSinceJacobianUpdate.append(event.name)
-        if isPcFactorExpected:
+        if isFactorizationExpected:
             self.pcStaleEvents = []
             self.eventsSincePcUpdate = []
         else:
+            self.pcStaleEvents = pcStaleReasons
             self.eventsSincePcUpdate.append(event.name)
 
         if event.isMarkingJacobianStale(self.isNonlinear):
@@ -863,32 +880,13 @@ def makeEventRule(event):
 
     eventRule.__name__ = event.name
     eventRule.__doc__ = f"Apply the {event.name} event: {event.description}."
-    return eventRule
+    return rule()(eventRule)
 
 
 # This effectively adds an @rule()-decorated method to StaticJacobianReuseMachine for each event in EVENTS, so that
 # Hypothesis can generate random sequences of events.
 for machineEvent in EVENTS:
-    setattr(
-        StaticJacobianReuseMachine,
-        machineEvent.name,
-        rule()(makeEventRule(machineEvent)),
-    )
-
-
-class TestLinearJacobianReuse(StaticJacobianReuseMachine.TestCase):
-    """Run random event sequences on a linear problem against the update rules."""
-
-    settings = MACHINE_SETTINGS
-
-    def test_random_event_sequences(self):
-        """Assert that random sequences of StaticProblem calls on a linear problem assemble and factor exactly when
-        the update rules say they should.
-
-        Hypothesis names the state machine's test method runTest, which testflo does not collect, so this method runs
-        it under a name testflo finds.
-        """
-        self.runTest()
+    setattr(StaticJacobianReuseMachine, machineEvent.name, makeEventRule(machineEvent))
 
 
 class NonlinearStaticJacobianReuseMachine(StaticJacobianReuseMachine):
@@ -897,13 +895,31 @@ class NonlinearStaticJacobianReuseMachine(StaticJacobianReuseMachine):
     isNonlinear = True
 
 
-class TestNonlinearJacobianReuse(NonlinearStaticJacobianReuseMachine.TestCase):
-    """Run random event sequences on a nonlinear problem against the update rules."""
+class RandomEventSequenceTest:
+    """Mixin that runs a state machine's TestCase with the shared settings, under a name testflo collects."""
 
     settings = MACHINE_SETTINGS
 
     def test_random_event_sequences(self):
+        """Assert that random sequences of StaticProblem calls assemble and factor exactly when the update rules say
+        they should.
+
+        Hypothesis names the state machine's test method runTest, which testflo does not collect, so this method runs
+        it under a name testflo finds.
+        """
         self.runTest()
+
+
+class TestLinearJacobianReuse(
+    RandomEventSequenceTest, StaticJacobianReuseMachine.TestCase
+):
+    """Run random event sequences on a linear problem against the update rules."""
+
+
+class TestNonlinearJacobianReuse(
+    RandomEventSequenceTest, NonlinearStaticJacobianReuseMachine.TestCase
+):
+    """Run random event sequences on a nonlinear problem against the update rules."""
 
 
 if __name__ == "__main__":
