@@ -744,6 +744,16 @@ addEventTests(NonlinearPreconditionerUpdateTest, True, makePreconditionerUpdateT
 # ==============================================================================
 # Random event sequence tests
 # ==============================================================================
+# Hypothesis settings for both state machine test cases
+MACHINE_SETTINGS = settings(
+    max_examples=200,
+    stateful_step_count=30,
+    deadline=None,
+    derandomize=True,
+    database=None,
+)
+
+
 class StaticJacobianReuseMachine(RuleBasedStateMachine):
     """Check that random sequences of events assemble the Jacobian (K) and factor the preconditioner (PC) exactly when
     the update rules say they should.
@@ -827,7 +837,7 @@ class StaticJacobianReuseMachine(RuleBasedStateMachine):
         )
 
     def updateModel(self, event, isJacobianReassembled, isPcFactorExpected):
-        """Update the model of what is out of date after the event."""
+        """Update the model of what should be out of date after an event."""
         if isJacobianReassembled:
             self.jacobianStaleEvents = []
             self.eventsSinceJacobianUpdate = []
@@ -869,13 +879,7 @@ for machineEvent in EVENTS:
 class TestLinearJacobianReuse(StaticJacobianReuseMachine.TestCase):
     """Run random event sequences on a linear problem against the update rules."""
 
-    settings = settings(
-        max_examples=200,
-        stateful_step_count=30,
-        deadline=None,
-        derandomize=True,
-        database=None,
-    )
+    settings = MACHINE_SETTINGS
 
     def test_random_event_sequences(self):
         """Assert that random sequences of StaticProblem calls on a linear problem assemble and factor exactly when
@@ -896,13 +900,7 @@ class NonlinearStaticJacobianReuseMachine(StaticJacobianReuseMachine):
 class TestNonlinearJacobianReuse(NonlinearStaticJacobianReuseMachine.TestCase):
     """Run random event sequences on a nonlinear problem against the update rules."""
 
-    settings = settings(
-        max_examples=200,
-        stateful_step_count=30,
-        deadline=None,
-        derandomize=True,
-        database=None,
-    )
+    settings = MACHINE_SETTINGS
 
     def test_random_event_sequences(self):
         """Assert that random sequences of StaticProblem calls on a nonlinear problem assemble and factor exactly when
