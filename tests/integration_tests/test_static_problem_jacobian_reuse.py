@@ -142,6 +142,129 @@ def getAllCompIDs(problem):
     return makeFeaAssembler(problem.isNonlinear).selectCompIDs()
 
 
+# ==============================================================================
+# One-off tests
+# ==============================================================================
+# Tests that check certain special situations not covered by the single-event tests below
+class RepeatedSolveTest(unittest.TestCase):
+    N_PROCS = 2
+
+    def test_repeated_linear_solve_reuses_factorization(self):
+        """
+        Given a linear static problem that has already been solved,
+        when it is solved again with nothing changed,
+        then the Jacobian is not reassembled and the preconditioner is not refactored.
+        """
+        problem = makeProblem(isNonlinear=False)
+        problem.solve()
+        with countExpensiveCalls(problem) as counts:
+            problem.solve()
+        self.assertEqual(counts.numAssemblies, 0)
+        self.assertEqual(counts.numFactorizations, 0)
+
+
+class GetResidualLoadScaleTest(unittest.TestCase):
+    """Tests for evaluating the residual at a load scale other than the problem's own."""
+
+    def test_explicit_load_scale_matches_set_load_scale(self):
+        """
+        Given a solved linear problem at a load scale of 0.5,
+        when getResidual is called with an explicit loadScale, writing into a TACS Vec and into a numpy array,
+        then both results equal the residual computed after setLoadScale to that value,
+        and the problem's own load scale is still 0.5.
+        """
+        problem = makeProblem(isNonlinear=False)
+        problem.setLoadScale(0.5)
+        problem.solve()
+
+        resVec = problem.assembler.createVec()
+        resArray = np.zeros(problem.getNumVariables(), dtype=problem.dtype)
+        problem.getResidual(res=resVec, loadScale=2.0)
+        problem.getResidual(res=resArray, loadScale=2.0)
+        self.assertEqual(problem.getLoadScale(), 0.5)
+
+        problem.setLoadScale(2.0)
+        referenceArray = np.zeros_like(resArray)
+        problem.getResidual(res=referenceArray)
+        problem.setLoadScale(0.5)
+
+        np.testing.assert_allclose(resVec.getArray(), referenceArray)
+        np.testing.assert_allclose(resArray, referenceArray)
+
+
+def getJacobianArrays(problem):
+    """Return the problem's Jacobian blocks as dense arrays."""
+    return [block.toarray() for block in problem.getJacobian()]
+
+
+class SharedAssemblerTest(unittest.TestCase):
+    """Tests for problems that share one assembler, each with its own Jacobian and preconditioner."""
+
+    def test_update_jacobian_uses_this_problems_nodes(self):
+        """
+        Given two linear problems on one assembler, the first with its nodes scaled by NODE_SCALE,
+        when the second is solved and then the first calls updateJacobian,
+        then the first problem's Jacobian differs from the second's.
+        """
+        scaledProblem = makeProblem(isNonlinear=False)
+        otherProblem = makeProblem(isNonlinear=False)
+        scaledProblem.setNodes(scaledProblem.getNodes() * NODE_SCALE)
+
+        otherProblem.solve()
+        scaledProblem.updateJacobian()
+
+        difference = (
+            getJacobianArrays(scaledProblem)[0] - getJacobianArrays(otherProblem)[0]
+        )
+        self.assertGreater(np.linalg.norm(difference), 0.0)
+
+    def test_interleaved_solves_keep_their_own_factorizations(self):
+        """
+        Given two solved linear problems on one assembler,
+        when the second is solved between two solves of the first,
+        then the first problem's second solve neither reassembles nor refactors.
+        """
+        firstProblem = makeProblem(isNonlinear=False)
+        secondProblem = makeProblem(isNonlinear=False)
+        firstProblem.solve()
+        secondProblem.solve()
+
+        with countExpensiveCalls(firstProblem) as counts:
+            firstProblem.solve()
+        self.assertEqual(counts.numAssemblies, 0)
+        self.assertEqual(counts.numFactorizations, 0)
+
+
+class GetJacobianTest(unittest.TestCase):
+    """Tests for getJacobian returning the Jacobian as last assembled."""
+
+    def test_get_jacobian_does_not_update(self):
+        """
+        Given a solved linear problem with a pending Jacobian update (new design variables),
+        when getJacobian is called,
+        then nothing is assembled or factored and the returned matrix equals the one from before the change.
+        """
+        problem = makeProblem(isNonlinear=False)
+        problem.solve()
+        jacobianBefore = getJacobianArrays(problem)
+        problem.setDesignVars(problem.getDesignVars() * DV_SCALE)
+
+        with countExpensiveCalls(problem) as counts:
+            jacobianAfter = getJacobianArrays(problem)
+
+        self.assertEqual(counts.numAssemblies, 0)
+        self.assertEqual(counts.numFactorizations, 0)
+        for blockBefore, blockAfter in zip(jacobianBefore, jacobianAfter, strict=True):
+            np.testing.assert_array_equal(blockAfter, blockBefore)
+
+
+# ==============================================================================
+# Define static problem events
+# ==============================================================================
+# Each event object is a thing that can happen to a StaticProblem, and whether it should or should not result in the
+# stiffness matrix (Jacobian) or preconditioner being marked out of date, or being reassembled/refactored.
+
+
 @dataclasses.dataclass(frozen=True)
 class Event:
     """Something done to a StaticProblem, and how it should interact with the Jacobian (K) and preconditioner (PC).
@@ -166,11 +289,6 @@ class Event:
         )
 
 
-# ==============================================================================
-# Define static problem events
-# ==============================================================================
-# Each event object is a thing that can happen to a StaticProblem, and whether it should or should not result in the
-# stiffness matrix (Jacobian) or preconditioner being marked out of date, or being reassembled/refactored.
 EVENTS = [
     # ---- Inputs to the Jacobian ----
     Event(
@@ -436,29 +554,46 @@ def getProblemType(isNonlinear):
     return "nonlinear" if isNonlinear else "linear"
 
 
-def addEventTests(testClass, isNonlinear, makeTest):
-    """Add a test_<event name> method to testClass for every event in EVENTS.
-
-    makeTest(event, isNonlinear) returns the test function, with its docstring already set.
-    """
-    for event in EVENTS:
-        testFunction = makeTest(event, isNonlinear)
-        testFunction.__name__ = f"test_{event.name}"
-        setattr(testClass, testFunction.__name__, testFunction)
+def assertAtLeastOrExactly(testCase, count, expectedCount, isAtLeast, message):
+    """Assert count == expectedCount, or count >= expectedCount when isAtLeast."""
+    if isAtLeast:
+        testCase.assertGreaterEqual(count, expectedCount, message)
+    else:
+        testCase.assertEqual(count, expectedCount, message)
 
 
-def makeInvalidationTest(event, isNonlinear):
-    """Make a test that the event marks K and the PC out of date exactly when the update rules say it should."""
+def isVariableWorkSolve(event, isNonlinear):
+    """Whether the event is a nonlinear solve, whose number of Newton iterations (and so updates) is not predictable."""
+    return isNonlinear and event.name in ("solve", "solveWithFext")
+
+
+# ==============================================================================
+# Unit test generators
+# ==============================================================================
+# The functions below generate are used to generate a separate unit test for each event in EVENTS, saving us from
+# writing a lot of repetitive code.
+
+
+def makeJacobianInvalidationTest(event, isNonlinear):
+    """Generate a test that verifies whether the given event marks the Jacobian and preconditioner out of date."""
     isMarkingStale = event.isMarkingJacobianStale(isNonlinear)
     expectedCount = int(isMarkingStale)
     problemType = getProblemType(isNonlinear)
 
     def test(self):
+        """Given an up-to-date problem,
+        when the event is applied,
+        then
+        - updatePreconditioner() on its own does not refactor the PC,
+        - the next updateJacobian() and updatePreconditioner() reassemble K and refactor the PC if this event is supposed to mark K out of date, and do neither if it is not.
+        """
         problem = makeUpToDateProblem(isNonlinear)
         event.apply(problem)
+
+        # The PC is only ever marked out of date by reassembling K, never directly by an event, so calling
+        # updatePreconditioner() here should not trigger a factorization yet.
         with countExpensiveCalls(problem) as pcOnlyCounts:
             problem.updatePreconditioner()
-        # The PC is only ever marked out of date by reassembling K, never directly by an event
         self.assertEqual(
             pcOnlyCounts.numFactorizations,
             0,
@@ -466,6 +601,8 @@ def makeInvalidationTest(event, isNonlinear):
             f"updatePreconditioner() alone made {pcOnlyCounts.numFactorizations} factorization(s)",
         )
 
+        # Now if we call updateJacobian() and then updatePreconditioner(), we should see the expected number of
+        # assemblies and factorizations (1 if the event is supposed to mark K out of date).
         with countExpensiveCalls(problem) as counts:
             problem.updateJacobian()
             problem.updatePreconditioner()
@@ -482,51 +619,22 @@ def makeInvalidationTest(event, isNonlinear):
             f"{reason}, but the next updatePreconditioner() made {counts.numFactorizations} factorization(s)",
         )
 
-    outcome = (
-        "reassemble K and refactor the PC" if isMarkingStale else "recompute nothing"
-    )
-    test.__doc__ = (
-        f"Given an up-to-date {problemType} problem,\n"
-        f"when {event.description},\n"
-        f"then updatePreconditioner() on its own does not refactor the PC, and the next updateJacobian() and "
-        f"updatePreconditioner() {outcome}."
-    )
     return test
 
 
-class LinearInvalidationTest(unittest.TestCase):
-    """Whether each event marks the Jacobian and preconditioner of a linear problem out of date."""
-
-
-class NonlinearInvalidationTest(unittest.TestCase):
-    """Whether each event marks the Jacobian and preconditioner of a nonlinear problem out of date."""
-
-
-addEventTests(LinearInvalidationTest, False, makeInvalidationTest)
-addEventTests(NonlinearInvalidationTest, True, makeInvalidationTest)
-
-
-def assertAtLeastOrExactly(testCase, count, expectedCount, isAtLeast, message):
-    """Assert count == expectedCount, or count >= expectedCount when isAtLeast."""
-    if isAtLeast:
-        testCase.assertGreaterEqual(count, expectedCount, message)
-    else:
-        testCase.assertEqual(count, expectedCount, message)
-
-
-def isVariableWorkSolve(event, isNonlinear):
-    """Whether the event is a nonlinear solve, whose number of Newton iterations (and so updates) is not predictable."""
-    return isNonlinear and event.name in ("solve", "solveWithFext")
-
-
 def makeJacobianUpdateTest(event, isNonlinear):
-    """Make a test that the event reassembles an out-of-date K exactly when the update rules say it should."""
+    """Generate a test that verifies whether the given event does or doesn't reassemble the Jacobian."""
     expectedCount = int(event.isUpdatingJacobian)
     isAtLeast = isVariableWorkSolve(event, isNonlinear)
     problemType = getProblemType(isNonlinear)
     outcome = "reassembles K" if event.isUpdatingJacobian else "does not reassemble K"
 
     def test(self):
+        """Given a problem whose K is out of date,
+        when the event is applied,
+        then K is reassembled if this event is supposed to update K, and not if it is not.
+        A nonlinear solve may take several Newton iterations, so it must reassemble K at least once.
+        """
         problem = makeUpToDateProblem(isNonlinear)
         EVENTS_BY_NAME["setDesignVars"].apply(problem)
         with countExpensiveCalls(problem) as counts:
@@ -541,21 +649,21 @@ def makeJacobianUpdateTest(event, isNonlinear):
             f"assembly(ies) (it {outcome}), but it made {counts.numAssemblies}",
         )
 
-    test.__doc__ = (
-        f"Given a {problemType} problem whose K is out of date,\n"
-        f"when {event.description},\n"
-        f"then it {outcome}."
-    )
     return test
 
 
 def makePreconditionerUpdateTest(event, isNonlinear):
-    """Make a test that the event refactors an out-of-date PC exactly when the update rules say it should."""
+    """Generate a test that verifies whether the given event does or doesn't refactor the preconditioner."""
     expectedCount = int(event.isUpdatingPreconditioner)
     isAtLeast = isVariableWorkSolve(event, isNonlinear)
     problemType = getProblemType(isNonlinear)
 
     def test(self):
+        """Given a problem whose K is current but whose PC is out of date,
+        when the event is applied,
+        then the PC is refactored if this event is supposed to update the PC, and not if it is not.
+        A nonlinear solve may take several Newton iterations, so it must refactor the PC at least once.
+        """
         problem = makeUpToDateProblem(isNonlinear)
         EVENTS_BY_NAME["setDesignVars"].apply(problem)
         problem.updateJacobian()
@@ -571,155 +679,71 @@ def makePreconditionerUpdateTest(event, isNonlinear):
             f"but it made {counts.numFactorizations} factorizations",
         )
 
-    outcome = (
-        "refactors the PC"
-        if event.isUpdatingPreconditioner
-        else "does not refactor the PC"
-    )
-    test.__doc__ = (
-        f"Given a {problemType} problem whose K is current but whose PC is out of date,\n"
-        f"when {event.description},\n"
-        f"then it {outcome}."
-    )
     return test
+
+
+def addEventTests(testClass, isNonlinear, makeTest):
+    """Add a test_<event name> method to testClass for every event in EVENTS.
+
+    makeTest(event, isNonlinear) returns the test function.
+    """
+    for event in EVENTS:
+        testFunction = makeTest(event, isNonlinear)
+        testFunction.__name__ = f"test_{event.name}"
+        setattr(testClass, testFunction.__name__, testFunction)
+
+
+# ==============================================================================
+# Single event unit test cases
+# ==============================================================================
+# Here we generate a separate unit test for each event in EVENTS, for both linear and nonlinear problems.
+
+
+class LinearInvalidationTest(unittest.TestCase):
+    """Whether each event marks the Jacobian and preconditioner of a linear problem out of date."""
+
+
+addEventTests(LinearInvalidationTest, False, makeJacobianInvalidationTest)
+
+
+class NonlinearInvalidationTest(unittest.TestCase):
+    """Whether each event marks the Jacobian and preconditioner of a nonlinear problem out of date."""
+
+
+addEventTests(NonlinearInvalidationTest, True, makeJacobianInvalidationTest)
 
 
 class LinearJacobianUpdateTest(unittest.TestCase):
     """Whether each event reassembles the out-of-date Jacobian of a linear problem."""
 
 
+addEventTests(LinearJacobianUpdateTest, False, makeJacobianUpdateTest)
+
+
 class NonlinearJacobianUpdateTest(unittest.TestCase):
     """Whether each event reassembles the out-of-date Jacobian of a nonlinear problem."""
+
+
+addEventTests(NonlinearJacobianUpdateTest, True, makeJacobianUpdateTest)
 
 
 class LinearPreconditionerUpdateTest(unittest.TestCase):
     """Whether each event refactors the out-of-date preconditioner of a linear problem."""
 
 
+addEventTests(LinearPreconditionerUpdateTest, False, makePreconditionerUpdateTest)
+
+
 class NonlinearPreconditionerUpdateTest(unittest.TestCase):
     """Whether each event refactors the out-of-date preconditioner of a nonlinear problem."""
 
 
-addEventTests(LinearJacobianUpdateTest, False, makeJacobianUpdateTest)
-addEventTests(NonlinearJacobianUpdateTest, True, makeJacobianUpdateTest)
-addEventTests(LinearPreconditionerUpdateTest, False, makePreconditionerUpdateTest)
 addEventTests(NonlinearPreconditionerUpdateTest, True, makePreconditionerUpdateTest)
 
 
-class RepeatedSolveTest(unittest.TestCase):
-    """Regression test for smdogroup/tacs#501, run on two ranks to cover the parallel path."""
-
-    N_PROCS = 2
-
-    def test_repeated_linear_solve_reuses_factorization(self):
-        """
-        Given a linear static problem that has already been solved,
-        when it is solved again with nothing changed,
-        then the Jacobian is not reassembled and the preconditioner is not refactored.
-        """
-        problem = makeProblem(isNonlinear=False)
-        problem.solve()
-        with countExpensiveCalls(problem) as counts:
-            problem.solve()
-        self.assertEqual(counts.numAssemblies, 0)
-        self.assertEqual(counts.numFactorizations, 0)
-
-
-class GetResidualLoadScaleTest(unittest.TestCase):
-    """Tests for evaluating the residual at a load scale other than the problem's own."""
-
-    def test_explicit_load_scale_matches_set_load_scale(self):
-        """
-        Given a solved linear problem at a load scale of 0.5,
-        when getResidual is called with an explicit loadScale, writing into a TACS Vec and into a numpy array,
-        then both results equal the residual computed after setLoadScale to that value,
-        and the problem's own load scale is still 0.5.
-        """
-        problem = makeProblem(isNonlinear=False)
-        problem.setLoadScale(0.5)
-        problem.solve()
-
-        resVec = problem.assembler.createVec()
-        resArray = np.zeros(problem.getNumVariables(), dtype=problem.dtype)
-        problem.getResidual(res=resVec, loadScale=2.0)
-        problem.getResidual(res=resArray, loadScale=2.0)
-        self.assertEqual(problem.getLoadScale(), 0.5)
-
-        problem.setLoadScale(2.0)
-        referenceArray = np.zeros_like(resArray)
-        problem.getResidual(res=referenceArray)
-        problem.setLoadScale(0.5)
-
-        np.testing.assert_allclose(resVec.getArray(), referenceArray)
-        np.testing.assert_allclose(resArray, referenceArray)
-
-
-def getJacobianArrays(problem):
-    """Return the problem's Jacobian blocks as dense arrays."""
-    return [block.toarray() for block in problem.getJacobian()]
-
-
-class SharedAssemblerTest(unittest.TestCase):
-    """Tests for problems that share one assembler, each with its own Jacobian and preconditioner."""
-
-    def test_update_jacobian_uses_this_problems_nodes(self):
-        """
-        Given two linear problems on one assembler, the first with its nodes scaled by NODE_SCALE,
-        when the second is solved and then the first calls updateJacobian,
-        then the first problem's Jacobian differs from the second's.
-        """
-        scaledProblem = makeProblem(isNonlinear=False)
-        otherProblem = makeProblem(isNonlinear=False)
-        scaledProblem.setNodes(scaledProblem.getNodes() * NODE_SCALE)
-
-        otherProblem.solve()
-        scaledProblem.updateJacobian()
-
-        difference = (
-            getJacobianArrays(scaledProblem)[0] - getJacobianArrays(otherProblem)[0]
-        )
-        self.assertGreater(np.linalg.norm(difference), 0.0)
-
-    def test_interleaved_solves_keep_their_own_factorizations(self):
-        """
-        Given two solved linear problems on one assembler,
-        when the second is solved between two solves of the first,
-        then the first problem's second solve neither reassembles nor refactors.
-        """
-        firstProblem = makeProblem(isNonlinear=False)
-        secondProblem = makeProblem(isNonlinear=False)
-        firstProblem.solve()
-        secondProblem.solve()
-
-        with countExpensiveCalls(firstProblem) as counts:
-            firstProblem.solve()
-        self.assertEqual(counts.numAssemblies, 0)
-        self.assertEqual(counts.numFactorizations, 0)
-
-
-class GetJacobianTest(unittest.TestCase):
-    """Tests for getJacobian returning the Jacobian as last assembled."""
-
-    def test_get_jacobian_does_not_update(self):
-        """
-        Given a solved linear problem with a pending Jacobian update (new design variables),
-        when getJacobian is called,
-        then nothing is assembled or factored and the returned matrix equals the one from before the change.
-        """
-        problem = makeProblem(isNonlinear=False)
-        problem.solve()
-        jacobianBefore = getJacobianArrays(problem)
-        problem.setDesignVars(problem.getDesignVars() * DV_SCALE)
-
-        with countExpensiveCalls(problem) as counts:
-            jacobianAfter = getJacobianArrays(problem)
-
-        self.assertEqual(counts.numAssemblies, 0)
-        self.assertEqual(counts.numFactorizations, 0)
-        for blockBefore, blockAfter in zip(jacobianBefore, jacobianAfter, strict=True):
-            np.testing.assert_array_equal(blockAfter, blockBefore)
-
-
+# ==============================================================================
+# Random event sequence tests
+# ==============================================================================
 class StaticJacobianReuseMachine(RuleBasedStateMachine):
     """Check that random sequences of events assemble the Jacobian (K) and factor the preconditioner (PC) exactly when
     the update rules say they should.
