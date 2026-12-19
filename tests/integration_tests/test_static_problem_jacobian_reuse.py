@@ -903,12 +903,6 @@ class TestNonlinearJacobianReuse(NonlinearStaticJacobianReuseMachine.TestCase):
     settings = MACHINE_SETTINGS
 
     def test_random_event_sequences(self):
-        """Assert that random sequences of StaticProblem calls on a nonlinear problem assemble and factor exactly when
-        the update rules say they should.
-
-        Hypothesis names the state machine's test method runTest, which testflo does not collect, so this method runs
-        it under a name testflo finds.
-        """
         self.runTest()
 
 
