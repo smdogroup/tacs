@@ -70,7 +70,8 @@ class TACSBeamRefAxisTransform : public TACSBeamTransform {
   void addTransformSens(const TacsScalar X0xi_vals[], const TacsScalar dTvals[],
                         TacsScalar dX0xi[]) {
     // Normalize the first direction.
-    A2D::ADObj<A2D::Vec<TacsScalar, 3>> X0xi(X0xi_vals);
+    A2D::ADObj<A2D::Vec<TacsScalar, 3>> X0xi{
+        A2D::Vec<TacsScalar, 3>(X0xi_vals)};
 
     A2D::ADObj<TacsScalar> dot;
     A2D::ADObj<A2D::Vec<TacsScalar, 3>> t1, w, t2_dir, t2, t3;
