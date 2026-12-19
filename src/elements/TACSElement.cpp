@@ -20,6 +20,9 @@
 
 #include <stdlib.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "tacslapack.h"
 
 /*
@@ -224,7 +227,11 @@ void TACSElement::addAdjResProduct(
 #ifdef TACS_USE_COMPLEX
     x[k] = xt + TacsScalar(0.0, dh);
 #else
-    x[k] = xt + dh;
+    // Scale the finite-difference step with the design variable magnitude.
+    // A fixed step is lost to round-off for large values, such as load
+    // design variables. The complex step needs no scaling.
+    const double dhk = dh * std::max(1.0, std::fabs(xt));
+    x[k] = xt + dhk;
 #endif  // TACS_USE_COMPLEX
     setDesignVars(elemIndex, dvLen, x);
 
@@ -240,17 +247,17 @@ void TACSElement::addAdjResProduct(
     if (fdOrder < 2) {
       // Use first-order forward differencing
       for (int i = 0; i < nvars; i++) {
-        product += psi[i] * (tmp[i] - res[i]) / dh;
+        product += psi[i] * (tmp[i] - res[i]) / dhk;
       }
     } else {
       // Use second-order central differencing
-      x[k] = xt - dh;  //  backward step
+      x[k] = xt - dhk;  //  backward step
       setDesignVars(elemIndex, dvLen, x);
       memset(res, 0, nvars * sizeof(TacsScalar));
       addResidual(elemIndex, time, Xpts, vars, dvars, ddvars, res);
       // Central difference
       for (int i = 0; i < nvars; i++) {
-        product += psi[i] * (tmp[i] - res[i]) / (2.0 * dh);
+        product += psi[i] * (tmp[i] - res[i]) / (2.0 * dhk);
       }
     }
 #endif  // TACS_USE_COMPLEX
@@ -335,7 +342,7 @@ void TACSElement::getMatType(ElementMatrixType matType, int elemIndex,
                              double time, const TacsScalar Xpts[],
                              const TacsScalar vars[], TacsScalar mat[]) {
   int size = getNumNodes() * getVarsPerNode();
-  memset(mat, 0, size * size * sizeof(TacsScalar));
+  memset(mat, 0, sizeof(TacsScalar) * size * size);
   TacsScalar alpha, beta, gamma;
   alpha = beta = gamma = 0.0;
   // Set alpha or gamma based on if this is a stiffness or mass matrix
@@ -369,7 +376,7 @@ void TACSElement::addMatDVSensInnerProduct(
   int nvars = getNumVariables();
   TacsScalar *mat = new TacsScalar[nvars * nvars];
 
-  memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+  memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
   TacsScalar p1 = 0.0;
   getMatType(matType, elemIndex, time, Xpts, vars, mat);
   for (int i = 0; i < nvars; i++) {
@@ -388,7 +395,7 @@ void TACSElement::addMatDVSensInnerProduct(
 #endif  // TACS_USE_COMPLEX
     setDesignVars(elemIndex, dvLen, x);
 
-    memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+    memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
     TacsScalar p2 = 0.0;
     getMatType(matType, elemIndex, time, Xpts, vars, mat);
     for (int i = 0; i < nvars; i++) {
@@ -449,7 +456,7 @@ void TACSElement::addMatXptSensInnerProduct(
   int nvars = getNumVariables();
   TacsScalar *mat = new TacsScalar[nvars * nvars];
 
-  memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+  memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
   TacsScalar p1 = 0.0;
   getMatType(matType, elemIndex, time, Xpts, vars, mat);
   for (int i = 0; i < nvars; i++) {
@@ -467,7 +474,7 @@ void TACSElement::addMatXptSensInnerProduct(
     X[k] = xt + dh;
 #endif  // TACS_USE_COMPLEX
 
-    memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+    memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
     TacsScalar p2 = 0.0;
     getMatType(matType, elemIndex, time, X, vars, mat);
     for (int i = 0; i < nvars; i++) {
@@ -523,7 +530,7 @@ void TACSElement::getMatSVSensInnerProduct(
   TacsScalar *vars1 = new TacsScalar[nvars];
 
   memcpy(vars1, vars, nvars * sizeof(TacsScalar));
-  memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+  memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
   TacsScalar p1 = 0.0;
   getMatType(matType, elemIndex, time, Xpts, vars, mat);
   for (int i = 0; i < nvars; i++) {
@@ -541,7 +548,7 @@ void TACSElement::getMatSVSensInnerProduct(
     vars1[k] = vt + dh;
 #endif  // TACS_USE_COMPLEX
 
-    memset(mat, 0, nvars * nvars * sizeof(TacsScalar));
+    memset(mat, 0, sizeof(TacsScalar) * nvars * nvars);
     TacsScalar p2 = 0.0;
     getMatType(matType, elemIndex, time, Xpts, vars1, mat);
     for (int i = 0; i < nvars; i++) {

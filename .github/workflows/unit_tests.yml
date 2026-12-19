@@ -16,15 +16,24 @@ on:
         required: false
         default: false
 
+# The docs deployment step pushes to the gh-pages branch.
+permissions:
+  contents: write
+
 jobs:
   # This job is called test_docs.
   unit_test_and_docs:
     # Run on Ubuntu
     runs-on: ${{ matrix.OS }}
     timeout-minutes: 40
-    # Necessary to prevent mpi tests failing due to lack of slots
     env:
-      OMPI_MCA_btl: self,tcp
+      # Force the ob1 point-to-point layer so the btl setting below is honoured.
+      # Open MPI otherwise selects the UCX layer, which on some GitHub-hosted
+      # Azure runners fails to open the network adapter as a verbs device and
+      # then hangs every multi-process test until the testflo timeout.
+      OMPI_MCA_pml: ob1
+      OMPI_MCA_btl: self,sm,tcp
+      # Necessary to prevent mpi tests failing due to lack of slots
       OMPI_MCA_rmaps_base_oversubscribe: 1
     # Ensures conda environment is initialized for all steps
     defaults:
@@ -90,7 +99,7 @@ jobs:
         with:
           auto-update-conda: true
           channels: conda-forge
-          python-version: "3.10"
+          python-version: "3.11"
           conda-remove-defaults: true
 
       - name: Install TACS
@@ -130,15 +139,16 @@ jobs:
         run: |
           # Install petsc for openmdao tests (there's a problem with 3.22.3 on mac runner)
           mamba install -c conda-forge "petsc>=3.19,!=3.22.3" petsc4py "numpy>=2" -q -y;
-          # Install pygeo for mach tests
+          # Install pygeo and pyoptsparse for mach tests
           mamba install -c smdogroup pygeo -q -y;
+          mamba install -c conda-forge pyoptsparse -q -y;
           # Install ESP/CAPS prebuilt for shape derivatives, only in Real mode
            if [[ ${{ matrix.NAME }} == 'Real-Ubuntu' ]]; then
             cd $TACS_DIR/extern/
-            if wget --tries=2 --timeout 60 https://acdl.mit.edu/ESP/archive/ESP122Lin.tgz; then
-              tar -xvf ESP122Lin.tgz
-              export ESP_ROOT=${TACS_DIR}/extern/ESP122/EngSketchPad
-              export CASROOT=${TACS_DIR}/extern/ESP122/OpenCASCADE-7.6.0
+            if wget --tries=2 --timeout 60 https://acdl.mit.edu/ESP/archive/ESP123Lin.tgz; then
+              tar -xvf ESP123Lin.tgz
+              export ESP_ROOT=${TACS_DIR}/extern/ESP123/EngSketchPad
+              export CASROOT=${TACS_DIR}/extern/ESP123/OpenCASCADE-7.6.0
               export CASARCH=
               export PATH=$PATH:$CASROOT/bin
               export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$CASROOT/lib
@@ -147,7 +157,7 @@ jobs:
               source $ESP_ROOT/../ESPenv.sh
               cd ./src/CAPS/aim
               make
-              cd $TACS_DIR/extern/ESP122/
+              cd $TACS_DIR/extern/ESP123/
               # remove all ESP/CAPS unit test files with recursive delete
               find . -name "test*" -type f -delete
               cd $TACS_DIR
@@ -158,8 +168,8 @@ jobs:
       - name: Run unit tests
         run: |
           # Reload ESP/CAPS environment variables if in real mode and ESP was installed
-          if [[ ${{ matrix.NAME }} == 'Real-Ubuntu' ]] && [[ -f ${TACS_DIR}/extern/ESP122/ESPenv.sh ]]; then
-            source ${TACS_DIR}/extern/ESP122/ESPenv.sh
+          if [[ ${{ matrix.NAME }} == 'Real-Ubuntu' ]] && [[ -f ${TACS_DIR}/extern/ESP123/ESPenv.sh ]]; then
+            source ${TACS_DIR}/extern/ESP123/ESPenv.sh
           fi
           testflo -v --timeout 420 .;
       - name: Build docs
@@ -177,7 +187,7 @@ jobs:
           retention-days: 7
       - name: 'Deploy docs'
         if: ${{ github.event_name == 'push' && matrix.PUBLISH_DOCS }}
-        uses: JamesIves/github-pages-deploy-action@v4.8.0
+        uses: JamesIves/github-pages-deploy-action@v4.9.0
         with:
           branch: gh-pages # The branch the action should deploy to.
           folder: docs/html/ # The folder the action should deploy.

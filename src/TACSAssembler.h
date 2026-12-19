@@ -26,6 +26,8 @@
 
 class TACSAssembler;
 
+#include <pthread.h>
+
 // Basic analysis classes
 #include "TACSAuxElements.h"
 #include "TACSElement.h"
@@ -100,6 +102,12 @@ class TACSAssembler : public TACSObject {
   // --------------------------------------------------
   void setDesignNodeMap(int _designVarsPerNode,
                         TACSNodeMap *_designVarMap = NULL);
+
+  // Register global DV indices that must be distributed to all procs.
+  // These are added to designExtDist during initialize() so that aux
+  // elements added after initialize() can always access them.
+  void setGlobalDVIndices(int n, const int *dvNums);
+  int getGlobalDVIndices(const int **dvNums);
   int setDesignDependentNodes(int numDepDesignVars, const int *_depNodePtr,
                               const int *_depNodes,
                               const double *_depNodeWeights);
@@ -334,6 +342,10 @@ class TACSAssembler : public TACSObject {
   // -----------------------------------------
   int getNumDesignVars();
 
+  // Grow the design variable buffers to fit the auxiliary elements
+  // --------------------------------------------------------------
+  void resizeAuxDVBuffers();
+
   // Get pointers to the start-locations within the data array
   // ---------------------------------------------------------
   void getDataPointers(TacsScalar *data, TacsScalar **v1, TacsScalar **v2,
@@ -406,6 +418,8 @@ class TACSAssembler : public TACSObject {
   int numDependentNodes;   // number of dependent nodes
   int numMultiplierNodes;  // number of multiplier nodes/elements
   int designVarsPerNode;   // number of design variables at each design "node"
+  int numGlobalDVs;        // number of Python-level global DV indices
+  int *globalDVNums;       // the global DV indices
 
   // Maximum element information
   int maxElementDesignVars;  // maximum number of design variable
