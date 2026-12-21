@@ -411,7 +411,7 @@ class StaticProblem(TACSProblem):
                 "printtiming",
                 "numbersolutions",
                 "outputdir",
-                "printLevel",
+                "printlevel",
             ]:
                 recreateSolver = False
 
@@ -674,6 +674,8 @@ class StaticProblem(TACSProblem):
         self._addTractionToComponents(
             self.auxElems, compIDs, tractions, faceIndex, tractionDVNums
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addTractionToElements(
         self,
@@ -723,6 +725,8 @@ class StaticProblem(TACSProblem):
             nastranOrdering,
             tractionDVNums,
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addPressureToComponents(
         self, compIDs, pressures, faceIndex=0, pressureDVNums=None
@@ -758,6 +762,8 @@ class StaticProblem(TACSProblem):
         self._addPressureToComponents(
             self.auxElems, compIDs, pressures, faceIndex, pressureDVNums
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addPressureToElements(
         self,
@@ -807,6 +813,8 @@ class StaticProblem(TACSProblem):
             nastranOrdering,
             pressureDVNums,
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addInertialLoad(self, accelVec=None, accelVecDVNums=None, inertiaVector=None):
         """
@@ -837,6 +845,8 @@ class StaticProblem(TACSProblem):
         """
         accelVec = self._resolveDeprecatedAccelVec(accelVec, inertiaVector)
         self._addInertialLoad(self.auxElems, accelVec, accelVecDVNums)
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addCentrifugalLoad(
         self,
@@ -892,6 +902,8 @@ class StaticProblem(TACSProblem):
             omegaDVNums,
             rotCenterDVNums,
         )
+        # Loads applied through auxiliary elements can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     def addLoadFromBDF(self, loadID, scale=1.0):
         """
@@ -907,6 +919,8 @@ class StaticProblem(TACSProblem):
             Factor to scale the BDF loads by before adding to problem.
         """
         self._addLoadFromBDF(self.F, self.auxElems, loadID, scale)
+        # The load set may include loads applied through auxiliary elements, which can contribute to the Jacobian
+        self._jacobianUpdateRequired = True
 
     ####### Static solver methods ########
 
@@ -1079,8 +1093,8 @@ class StaticProblem(TACSProblem):
         self.nonlinearSolver.setRefNorm(self.initNorm)
         self.nonlinearSolver.solve(u0=self.u, result=self.u)
 
-        # Since the state has changed, we need to flag that the jacobian and preconditioner should be before the next primal or adjoint solve
-        self._preconditionerUpdateRequired = True
+        # Since the state has changed, the jacobian must be updated before the next primal or adjoint solve, updating
+        # the jacobian also flags the preconditioner for an update
         self._jacobianUpdateRequired = True
 
         # Finally return a bool indicating whether the solve was successful
@@ -1131,6 +1145,8 @@ class StaticProblem(TACSProblem):
             Whether to apply boundary conditions to the jacobian, by default True
         """
         if self._jacobianUpdateRequired:
+            # Make sure the assembler is using this problem's design variables, nodes, loads and state
+            self._updateAssemblerVars()
             # Assemble residual and stiffness matrix (w/o artificial terms)
             self.assembler.assembleJacobian(
                 self.ALPHA,
@@ -1622,7 +1638,7 @@ class StaticProblem(TACSProblem):
                 xptSensArray[:] = xptSensBVec.getArray()
 
     @updates_assembler_vars
-    def getResidual(self, res, Fext=None):
+    def getResidual(self, res, Fext=None, loadScale=None):
         """
         This routine is used to evaluate directly the structural
         residual. Only typically used with aerostructural analysis.
@@ -1636,7 +1652,14 @@ class StaticProblem(TACSProblem):
             Distributed array containing additional loads (ex. aerodynamic forces for aerostructural coupling)
             to applied to RHS of the static problem.
 
+        loadScale : float or complex, optional
+            Load scale to evaluate the residual at, by default None, which uses the problem's current load scale.
+            Passing a value does not change the problem's load scale and does not cause the Jacobian to be
+            reassembled.
         """
+        if loadScale is None:
+            loadScale = self._loadScale
+
         # Determine if the user vector is a BVec or numpy array
         if isinstance(res, tacs.TACS.Vec):
             resArray = None
@@ -1659,8 +1682,8 @@ class StaticProblem(TACSProblem):
         self.assembler.applyBCs(self.rhs)
 
         # Assemble the TACS residual and subtract the externally handled loads
-        self.assembler.assembleRes(res, self._loadScale)
-        res.axpy(-self._loadScale, self.rhs)
+        self.assembler.assembleRes(res, loadScale)
+        res.axpy(-loadScale, self.rhs)
 
         # If requested, copy the residual to the output array
         if resArray is not None:
@@ -1686,12 +1709,8 @@ class StaticProblem(TACSProblem):
             Distributed array containing additional loads (ex. aerodynamic forces for aerostructural coupling)
             to applied to RHS of the static problem.
         """
-        loadScale = self._loadScale
-        self.setLoadScale(0.0)
-        self.getResidual(internalForceVec, Fext)
-        self.setLoadScale(1.0)
-        self.getResidual(externalForceVec, Fext)
-        self.setLoadScale(loadScale)
+        self.getResidual(internalForceVec, Fext, loadScale=0.0)
+        self.getResidual(externalForceVec, Fext, loadScale=1.0)
 
         # Compute internal forces
         if isinstance(internalForceVec, tacs.TACS.Vec):
@@ -1720,14 +1739,19 @@ class StaticProblem(TACSProblem):
     def getJacobian(self):
         """Get the problem's Jacobian in sciPy sparse matrix format
 
+        This returns the Jacobian as it was last assembled, it does not update it. If you need the Jacobian at the
+        problem's current design variables, nodes, loads, load scale and state, call `updateJacobian` first.
+
         Returns
         -------
         K : (scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix) or (scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix)
             A tuple of 2 scipy.sparse.bsr_matrices (A, B) if Jacobian is a TACSParallelMat, or 4
             scipy.sparse.bsr_matrices (A, B, C, D) if Jacobian is a TACSSchurMat
         """
-        # Make sure stiffness mat is up-to-date
-        self._initializeSolve()
+        if self._jacobianUpdateRequired:
+            self._TACSWarning(
+                "getJacobian: Assembled Jacobian is not up-to-date with current problem state. Call updateJacobian() first if you want the up-to-date Jacobian."
+            )
         # Return copy of scipy mat
         return copy.deepcopy(self.K.getMat())
 
@@ -1774,12 +1798,18 @@ class StaticProblem(TACSProblem):
         self.assembler.setVariables(self.u)
         self.update.zeroEntries()
 
+        # If this is a nonlinear problem then changing the state will change the jacobian
+        if self.isNonlinear:
+            self._jacobianUpdateRequired = True
+
     def zeroLoads(self):
         """
         Zero all applied loads
         """
         self.F.zeroEntries()
         self.auxElems = tacs.TACS.AuxElements()
+        # Removing loads applied through auxiliary elements can change the Jacobian
+        self._jacobianUpdateRequired = True
 
     @updates_assembler_vars
     def solveForward(self, rhs, psi):
