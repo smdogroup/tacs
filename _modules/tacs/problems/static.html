@@ -452,7 +452,7 @@
                 <span class="s2">"printtiming"</span><span class="p">,</span>
                 <span class="s2">"numbersolutions"</span><span class="p">,</span>
                 <span class="s2">"outputdir"</span><span class="p">,</span>
-                <span class="s2">"printLevel"</span><span class="p">,</span>
+                <span class="s2">"printlevel"</span><span class="p">,</span>
             <span class="p">]:</span>
                 <span class="n">recreateSolver</span> <span class="o">=</span> <span class="kc">False</span>
 
@@ -741,7 +741,9 @@
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_addTractionToComponents</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">,</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">tractions</span><span class="p">,</span> <span class="n">faceIndex</span><span class="p">,</span> <span class="n">tractionDVNums</span>
-        <span class="p">)</span></div>
+        <span class="p">)</span>
+        <span class="c1"># Loads applied through auxiliary elements can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.addTractionToElements">
@@ -793,7 +795,9 @@
             <span class="n">faceIndex</span><span class="p">,</span>
             <span class="n">nastranOrdering</span><span class="p">,</span>
             <span class="n">tractionDVNums</span><span class="p">,</span>
-        <span class="p">)</span></div>
+        <span class="p">)</span>
+        <span class="c1"># Loads applied through auxiliary elements can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.addPressureToComponents">
@@ -831,7 +835,9 @@
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_addPressureToComponents</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">,</span> <span class="n">compIDs</span><span class="p">,</span> <span class="n">pressures</span><span class="p">,</span> <span class="n">faceIndex</span><span class="p">,</span> <span class="n">pressureDVNums</span>
-        <span class="p">)</span></div>
+        <span class="p">)</span>
+        <span class="c1"># Loads applied through auxiliary elements can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.addPressureToElements">
@@ -883,7 +889,9 @@
             <span class="n">faceIndex</span><span class="p">,</span>
             <span class="n">nastranOrdering</span><span class="p">,</span>
             <span class="n">pressureDVNums</span><span class="p">,</span>
-        <span class="p">)</span></div>
+        <span class="p">)</span>
+        <span class="c1"># Loads applied through auxiliary elements can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.addInertialLoad">
@@ -916,7 +924,9 @@
 <span class="sd">                Use ``accelVec`` instead. This argument will be removed in v3.15.</span>
 <span class="sd">        """</span>
         <span class="n">accelVec</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolveDeprecatedAccelVec</span><span class="p">(</span><span class="n">accelVec</span><span class="p">,</span> <span class="n">inertiaVector</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_addInertialLoad</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">,</span> <span class="n">accelVec</span><span class="p">,</span> <span class="n">accelVecDVNums</span><span class="p">)</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_addInertialLoad</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">,</span> <span class="n">accelVec</span><span class="p">,</span> <span class="n">accelVecDVNums</span><span class="p">)</span>
+        <span class="c1"># Loads applied through auxiliary elements can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.addCentrifugalLoad">
@@ -974,7 +984,9 @@
             <span class="n">firstOrder</span><span class="p">,</span>
             <span class="n">omegaDVNums</span><span class="p">,</span>
             <span class="n">rotCenterDVNums</span><span class="p">,</span>
-        <span class="p">)</span></div>
+        <span class="p">)</span>
+        <span class="c1"># Loads applied through auxiliary elements can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.addLoadFromBDF">
@@ -992,7 +1004,9 @@
 <span class="sd">        scale : float</span>
 <span class="sd">            Factor to scale the BDF loads by before adding to problem.</span>
 <span class="sd">        """</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_addLoadFromBDF</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">F</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">,</span> <span class="n">loadID</span><span class="p">,</span> <span class="n">scale</span><span class="p">)</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_addLoadFromBDF</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">F</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span><span class="p">,</span> <span class="n">loadID</span><span class="p">,</span> <span class="n">scale</span><span class="p">)</span>
+        <span class="c1"># The load set may include loads applied through auxiliary elements, which can contribute to the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
     <span class="c1">####### Static solver methods ########</span>
@@ -1168,8 +1182,8 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">nonlinearSolver</span><span class="o">.</span><span class="n">setRefNorm</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">initNorm</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">nonlinearSolver</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">u0</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">u</span><span class="p">,</span> <span class="n">result</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">u</span><span class="p">)</span>
 
-        <span class="c1"># Since the state has changed, we need to flag that the jacobian and preconditioner should be before the next primal or adjoint solve</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_preconditionerUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="c1"># Since the state has changed, the jacobian must be updated before the next primal or adjoint solve, updating</span>
+        <span class="c1"># the jacobian also flags the preconditioner for an update</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span>
 
         <span class="c1"># Finally return a bool indicating whether the solve was successful</span>
@@ -1222,6 +1236,8 @@
 <span class="sd">            Whether to apply boundary conditions to the jacobian, by default True</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span><span class="p">:</span>
+            <span class="c1"># Make sure the assembler is using this problem's design variables, nodes, loads and state</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
             <span class="c1"># Assemble residual and stiffness matrix (w/o artificial terms)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">assembleJacobian</span><span class="p">(</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">ALPHA</span><span class="p">,</span>
@@ -1753,7 +1769,7 @@
 
 <div class="viewcode-block" id="StaticProblem.getResidual">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.getResidual">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">getResidual</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">res</span><span class="p">,</span> <span class="n">Fext</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getResidual</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">res</span><span class="p">,</span> <span class="n">Fext</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">loadScale</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This routine is used to evaluate directly the structural</span>
 <span class="sd">        residual. Only typically used with aerostructural analysis.</span>
@@ -1767,7 +1783,14 @@
 <span class="sd">            Distributed array containing additional loads (ex. aerodynamic forces for aerostructural coupling)</span>
 <span class="sd">            to applied to RHS of the static problem.</span>
 
+<span class="sd">        loadScale : float or complex, optional</span>
+<span class="sd">            Load scale to evaluate the residual at, by default None, which uses the problem's current load scale.</span>
+<span class="sd">            Passing a value does not change the problem's load scale and does not cause the Jacobian to be</span>
+<span class="sd">            reassembled.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">loadScale</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">loadScale</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loadScale</span>
+
         <span class="c1"># Make sure assembler variables are up-to-date</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
@@ -1793,8 +1816,8 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">applyBCs</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rhs</span><span class="p">)</span>
 
         <span class="c1"># Assemble the TACS residual and subtract the externally handled loads</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">assembleRes</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loadScale</span><span class="p">)</span>
-        <span class="n">res</span><span class="o">.</span><span class="n">axpy</span><span class="p">(</span><span class="o">-</span><span class="bp">self</span><span class="o">.</span><span class="n">_loadScale</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">rhs</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">assembleRes</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">loadScale</span><span class="p">)</span>
+        <span class="n">res</span><span class="o">.</span><span class="n">axpy</span><span class="p">(</span><span class="o">-</span><span class="n">loadScale</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">rhs</span><span class="p">)</span>
 
         <span class="c1"># If requested, copy the residual to the output array</span>
         <span class="k">if</span> <span class="n">resArray</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
@@ -1823,12 +1846,8 @@
 <span class="sd">            Distributed array containing additional loads (ex. aerodynamic forces for aerostructural coupling)</span>
 <span class="sd">            to applied to RHS of the static problem.</span>
 <span class="sd">        """</span>
-        <span class="n">loadScale</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loadScale</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">setLoadScale</span><span class="p">(</span><span class="mf">0.0</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">getResidual</span><span class="p">(</span><span class="n">internalForceVec</span><span class="p">,</span> <span class="n">Fext</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">setLoadScale</span><span class="p">(</span><span class="mf">1.0</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">getResidual</span><span class="p">(</span><span class="n">externalForceVec</span><span class="p">,</span> <span class="n">Fext</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">setLoadScale</span><span class="p">(</span><span class="n">loadScale</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">getResidual</span><span class="p">(</span><span class="n">internalForceVec</span><span class="p">,</span> <span class="n">Fext</span><span class="p">,</span> <span class="n">loadScale</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">getResidual</span><span class="p">(</span><span class="n">externalForceVec</span><span class="p">,</span> <span class="n">Fext</span><span class="p">,</span> <span class="n">loadScale</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
 
         <span class="c1"># Compute internal forces</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">internalForceVec</span><span class="p">,</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">Vec</span><span class="p">):</span>
@@ -1859,15 +1878,19 @@
     <span class="k">def</span><span class="w"> </span><span class="nf">getJacobian</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Get the problem's Jacobian in sciPy sparse matrix format</span>
 
+<span class="sd">        This returns the Jacobian as it was last assembled, it does not update it. If you need the Jacobian at the</span>
+<span class="sd">        problem's current design variables, nodes, loads, load scale and state, call `updateJacobian` first.</span>
+
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        K : (scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix) or (scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix, scipy.sparse.bsr_matrix)</span>
 <span class="sd">            A tuple of 2 scipy.sparse.bsr_matrices (A, B) if Jacobian is a TACSParallelMat, or 4</span>
 <span class="sd">            scipy.sparse.bsr_matrices (A, B, C, D) if Jacobian is a TACSSchurMat</span>
 <span class="sd">        """</span>
-        <span class="c1"># Make sure stiffness mat is up-to-date</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSolve</span><span class="p">()</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_TACSWarning</span><span class="p">(</span>
+                <span class="s2">"getJacobian: Assembled Jacobian is not up-to-date with current problem state. Call updateJacobian() first if you want the up-to-date Jacobian."</span>
+            <span class="p">)</span>
         <span class="c1"># Return copy of scipy mat</span>
         <span class="k">return</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">K</span><span class="o">.</span><span class="n">getMat</span><span class="p">())</span></div>
 
@@ -1920,7 +1943,11 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">res</span><span class="o">.</span><span class="n">zeroEntries</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">u</span><span class="o">.</span><span class="n">zeroEntries</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">assembler</span><span class="o">.</span><span class="n">setVariables</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">u</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="o">.</span><span class="n">zeroEntries</span><span class="p">()</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="o">.</span><span class="n">zeroEntries</span><span class="p">()</span>
+
+        <span class="c1"># If this is a nonlinear problem then changing the state will change the jacobian</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">isNonlinear</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.zeroLoads">
@@ -1930,7 +1957,9 @@
 <span class="sd">        Zero all applied loads</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">F</span><span class="o">.</span><span class="n">zeroEntries</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span> <span class="o">=</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">AuxElements</span><span class="p">()</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">auxElems</span> <span class="o">=</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">AuxElements</span><span class="p">()</span>
+        <span class="c1"># Removing loads applied through auxiliary elements can change the Jacobian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_jacobianUpdateRequired</span> <span class="o">=</span> <span class="kc">True</span></div>
 
 
 <div class="viewcode-block" id="StaticProblem.solveForward">

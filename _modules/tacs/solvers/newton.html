@@ -372,12 +372,17 @@
                 <span class="n">prevResNorm</span> <span class="o">=</span> <span class="n">resNorm</span>
             <span class="n">resNorm</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">resVec</span><span class="o">.</span><span class="n">norm</span><span class="p">()</span>
             <span class="n">uNorm</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">stateVec</span><span class="o">.</span><span class="n">norm</span><span class="p">()</span>
+            <span class="c1"># With a zero reference norm (e.g. a problem with no loads) the relative criterion is meaningless, so</span>
+            <span class="c1"># report an infinite relative norm and rely on the absolute tolerance</span>
+            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">refNorm</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+                <span class="n">relResNorm</span> <span class="o">=</span> <span class="n">resNorm</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">refNorm</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">relResNorm</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
 
             <span class="c1"># Test convergence</span>
             <span class="k">if</span> <span class="ow">not</span> <span class="n">FORCE_FIRST_ITER</span> <span class="ow">or</span> <span class="n">iteration</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">_hasConverged</span> <span class="o">=</span> <span class="p">(</span>
-                    <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">resNorm</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">refNorm</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">REL_TOL</span>
-                    <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">resNorm</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">ABS_TOL</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">relResNorm</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">REL_TOL</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">resNorm</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">ABS_TOL</span>
                 <span class="p">)</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">_fatalFailure</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">resNorm</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="n">MAX_RES</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">resNorm</span><span class="p">)</span>
                 <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_hasConverged</span><span class="p">:</span>
@@ -388,7 +393,7 @@
             <span class="c1"># Write data to history</span>
             <span class="n">monitorVars</span> <span class="o">=</span> <span class="p">{</span>
                 <span class="s2">"Res norm"</span><span class="p">:</span> <span class="n">resNorm</span><span class="p">,</span>
-                <span class="s2">"Rel res norm"</span><span class="p">:</span> <span class="n">resNorm</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">refNorm</span><span class="p">,</span>
+                <span class="s2">"Rel res norm"</span><span class="p">:</span> <span class="n">relResNorm</span><span class="p">,</span>
                 <span class="s2">"U norm"</span><span class="p">:</span> <span class="n">uNorm</span><span class="p">,</span>
                 <span class="s2">"Flags"</span><span class="p">:</span> <span class="n">flags</span><span class="p">,</span>
             <span class="p">}</span>

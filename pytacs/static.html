@@ -713,7 +713,7 @@ respect to all design variables and node locations are computed.</p>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="tacs.problems.StaticProblem.getResidual">
-<span class="sig-name descname"><span class="pre">getResidual</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">res</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">Fext</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/static.html#StaticProblem.getResidual"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.StaticProblem.getResidual" title="Link to this definition">¶</a></dt>
+<span class="sig-name descname"><span class="pre">getResidual</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">res</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">Fext</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">loadScale</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/static.html#StaticProblem.getResidual"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.StaticProblem.getResidual" title="Link to this definition">¶</a></dt>
 <dd><p>This routine is used to evaluate directly the structural
 residual. Only typically used with aerostructural analysis.</p>
 <dl class="field-list simple">
@@ -722,6 +722,9 @@ residual. Only typically used with aerostructural analysis.</p>
 <li><p><strong>res</strong> (<em>tacs.TACS.Vec</em><em> or </em><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) -- If res is not None, place the residuals into this array.</p></li>
 <li><p><strong>Fext</strong> (<em>tacs.TACS.Vec</em><em> or </em><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) -- Distributed array containing additional loads (ex. aerodynamic forces for aerostructural coupling)
 to applied to RHS of the static problem.</p></li>
+<li><p><strong>loadScale</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#complex" title="(in Python v3.15)"><em>complex</em></a><em>, </em><em>optional</em>) -- Load scale to evaluate the residual at, by default None, which uses the problem's current load scale.
+Passing a value does not change the problem's load scale and does not cause the Jacobian to be
+reassembled.</p></li>
 </ul>
 </dd>
 </dl>
@@ -755,6 +758,8 @@ to applied to RHS of the static problem.</p></li>
 <dt class="sig sig-object py" id="tacs.problems.StaticProblem.getJacobian">
 <span class="sig-name descname"><span class="pre">getJacobian</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/tacs/problems/static.html#StaticProblem.getJacobian"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#tacs.problems.StaticProblem.getJacobian" title="Link to this definition">¶</a></dt>
 <dd><p>Get the problem's Jacobian in sciPy sparse matrix format</p>
+<p>This returns the Jacobian as it was last assembled, it does not update it. If you need the Jacobian at the
+problem's current design variables, nodes, loads, load scale and state, call <cite>updateJacobian</cite> first.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>K</strong> -- A tuple of 2 scipy.sparse.bsr_matrices (A, B) if Jacobian is a TACSParallelMat, or 4
