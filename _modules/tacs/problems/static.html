@@ -59,7 +59,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">tacs.TACS</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">tacs.elements</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">tacs.solvers</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">tacs.problems.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">TACSProblem</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tacs.problems.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">TACSProblem</span><span class="p">,</span> <span class="n">updates_assembler_vars</span>
 
 
 <div class="viewcode-block" id="StaticProblem">
@@ -1045,6 +1045,7 @@
 
 <div class="viewcode-block" id="StaticProblem.solve">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.solve">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">solve</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">Fext</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Solution of the static problem for current load set. The</span>
@@ -1061,10 +1062,10 @@
 
         <span class="bp">self</span><span class="o">.</span><span class="n">callCounter</span> <span class="o">+=</span> <span class="mi">1</span>
 
-        <span class="c1"># Set problem vars to assembler</span>
+        <span class="c1"># The assembler vars were set by the decorator; zeroVariables pushes the</span>
+        <span class="c1"># zeroed state to the assembler itself, so it is safe to call afterwards</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">getOption</span><span class="p">(</span><span class="s2">"resetBeforeSolve"</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">zeroVariables</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="c1"># Check if we need to initialize</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSolve</span><span class="p">()</span>
@@ -1279,6 +1280,7 @@
 
 <div class="viewcode-block" id="StaticProblem.evalFunctions">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.evalFunctions">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">evalFunctions</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">funcs</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">ignoreMissing</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This is the main routine for returning useful information from</span>
@@ -1306,9 +1308,6 @@
 <span class="sd">        &gt;&gt;&gt; # {'cl_mass':12354.10}</span>
 <span class="sd">        """</span>
         <span class="n">startTime</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="k">if</span> <span class="n">evalFuncs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">evalFuncs</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">functionList</span><span class="p">))</span>
@@ -1371,6 +1370,7 @@
 
 <div class="viewcode-block" id="StaticProblem.evalFunctionsSens">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.evalFunctionsSens">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">evalFunctionsSens</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span> <span class="n">funcsSens</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">includeDVSens</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">includeXptSens</span><span class="o">=</span><span class="kc">True</span>
     <span class="p">):</span>
@@ -1402,9 +1402,6 @@
 <span class="sd">        """</span>
 
         <span class="n">startTime</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="k">if</span> <span class="n">evalFuncs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">evalFuncs</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">functionList</span><span class="p">))</span>
@@ -1515,6 +1512,7 @@
 
 <div class="viewcode-block" id="StaticProblem.addSVSens">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.addSVSens">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">addSVSens</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="p">,</span> <span class="n">svSensList</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add the state variable partial sensitivity to the ADjoint RHS for given evalFuncs</span>
@@ -1527,9 +1525,6 @@
 <span class="sd">        svSensList : list[tacs.TACS.Vec] or list[numpy.ndarray]</span>
 <span class="sd">            List of sensitivity vectors to add partial sensitivity to</span>
 <span class="sd">        """</span>
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Get list of TACS function handles from evalFuncs</span>
         <span class="n">funcHandles</span> <span class="o">=</span> <span class="p">[</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">functionList</span><span class="p">[</span><span class="n">f</span><span class="p">]</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">evalFuncs</span> <span class="k">if</span> <span class="n">f</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">functionList</span>
@@ -1556,6 +1551,7 @@
 
 <div class="viewcode-block" id="StaticProblem.addDVSens">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.addDVSens">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">addDVSens</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="p">,</span> <span class="n">dvSensList</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mf">1.0</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add partial sensitivity contribution due to design vars for evalFuncs</span>
@@ -1571,9 +1567,6 @@
 <span class="sd">        scale : float</span>
 <span class="sd">            Scalar to multiply partial sensitivity by. Defaults to 1.0</span>
 <span class="sd">        """</span>
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Get list of TACS function handles from evalFuncs</span>
         <span class="n">funcHandles</span> <span class="o">=</span> <span class="p">[</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">functionList</span><span class="p">[</span><span class="n">f</span><span class="p">]</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">evalFuncs</span> <span class="k">if</span> <span class="n">f</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">functionList</span>
@@ -1604,6 +1597,7 @@
 
 <div class="viewcode-block" id="StaticProblem.addAdjointResProducts">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.addAdjointResProducts">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">addAdjointResProducts</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">adjointlist</span><span class="p">,</span> <span class="n">dvSensList</span><span class="p">,</span> <span class="n">scale</span><span class="o">=-</span><span class="mf">1.0</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add the adjoint product contribution to the design variable sensitivity arrays</span>
@@ -1619,9 +1613,6 @@
 <span class="sd">        scale : float</span>
 <span class="sd">            Scalar to multiply product by. Defaults to -1.0</span>
 <span class="sd">        """</span>
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Create a tacs BVec copy for the operation if the output is a numpy array</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">adjointlist</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
             <span class="n">adjointBVeclist</span> <span class="o">=</span> <span class="p">[</span>
@@ -1660,6 +1651,7 @@
 
 <div class="viewcode-block" id="StaticProblem.addXptSens">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.addXptSens">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">addXptSens</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="p">,</span> <span class="n">xptSensList</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mf">1.0</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add partial sensitivity contribution due to nodal coordinates for evalFuncs</span>
@@ -1675,9 +1667,6 @@
 <span class="sd">        scale : float</span>
 <span class="sd">            Scalar to multiply partial sensitivity by. Defaults to 1.0</span>
 <span class="sd">        """</span>
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Get list of TACS function handles from evalFuncs</span>
         <span class="n">funcHandles</span> <span class="o">=</span> <span class="p">[</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">functionList</span><span class="p">[</span><span class="n">f</span><span class="p">]</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">evalFuncs</span> <span class="k">if</span> <span class="n">f</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">functionList</span>
@@ -1710,6 +1699,7 @@
 
 <div class="viewcode-block" id="StaticProblem.addAdjointResXptSensProducts">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.addAdjointResXptSensProducts">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">addAdjointResXptSensProducts</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">adjointlist</span><span class="p">,</span> <span class="n">xptSensList</span><span class="p">,</span> <span class="n">scale</span><span class="o">=-</span><span class="mf">1.0</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Add the adjoint product contribution to the nodal coordinates sensitivity arrays</span>
@@ -1725,9 +1715,6 @@
 <span class="sd">        scale : float</span>
 <span class="sd">            Scalar to multiply product by. Defaults to -1.0</span>
 <span class="sd">        """</span>
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Create a tacs BVec copy for the operation if the output is a numpy array</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">adjointlist</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
             <span class="n">adjointBVeclist</span> <span class="o">=</span> <span class="p">[</span>
@@ -1769,6 +1756,7 @@
 
 <div class="viewcode-block" id="StaticProblem.getResidual">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.getResidual">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">getResidual</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">res</span><span class="p">,</span> <span class="n">Fext</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">loadScale</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This routine is used to evaluate directly the structural</span>
@@ -1790,9 +1778,6 @@
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="n">loadScale</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">loadScale</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loadScale</span>
-
-        <span class="c1"># Make sure assembler variables are up-to-date</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="c1"># Determine if the user vector is a BVec or numpy array</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">tacs</span><span class="o">.</span><span class="n">TACS</span><span class="o">.</span><span class="n">Vec</span><span class="p">):</span>
@@ -1875,6 +1860,7 @@
 
 <div class="viewcode-block" id="StaticProblem.getJacobian">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.getJacobian">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">getJacobian</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Get the problem's Jacobian in sciPy sparse matrix format</span>
 
@@ -1897,6 +1883,7 @@
 
 <div class="viewcode-block" id="StaticProblem.addJacVecProduct">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.addJacVecProduct">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">addJacVecProduct</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">phi</span><span class="p">,</span> <span class="n">prod</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">transpose</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Adds product of Jacobian (or its transpose) and input vector into output vector as shown below:</span>
@@ -1918,9 +1905,6 @@
 <span class="sd">        """</span>
         <span class="c1"># Create a tacs bvec copy of the input vector</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">copyToTACSVec</span><span class="p">(</span><span class="n">phi</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">phi</span><span class="p">)</span>
-
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="k">if</span> <span class="n">transpose</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">K</span><span class="o">.</span><span class="n">multTranspose</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">phi</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">res</span><span class="p">)</span>
@@ -1964,6 +1948,7 @@
 
 <div class="viewcode-block" id="StaticProblem.solveForward">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.solveForward">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">solveForward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">rhs</span><span class="p">,</span> <span class="n">psi</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Solve a linear system using the structural Jacobian.</span>
 
@@ -1978,9 +1963,6 @@
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">copyToTACSVec</span><span class="p">(</span><span class="n">rhs</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">rhs</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">copyToTACSVec</span><span class="p">(</span><span class="n">psi</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="p">)</span>
-
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="c1"># Check if we need to initialize</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSolve</span><span class="p">()</span>
@@ -2001,6 +1983,7 @@
 
 <div class="viewcode-block" id="StaticProblem.solveAdjoint">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.solveAdjoint">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">solveAdjoint</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">rhs</span><span class="p">,</span> <span class="n">phi</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Solve the structural adjoint.</span>
@@ -2012,9 +1995,6 @@
 <span class="sd">        phi : tacs.TACS.Vec or numpy.ndarray</span>
 <span class="sd">            BVec or numpy array into which the adjoint is saved</span>
 <span class="sd">        """</span>
-
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="c1"># Check if we need to initialize</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_initializeSolve</span><span class="p">()</span>
@@ -2150,6 +2130,7 @@
 
 <div class="viewcode-block" id="StaticProblem.writeSolution">
 <a class="viewcode-back" href="../../../pytacs/static.html#tacs.problems.StaticProblem.writeSolution">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">writeSolution</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">outputDir</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">baseName</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">number</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This is a generic shell function that writes the output</span>
@@ -2170,9 +2151,6 @@
 <span class="sd">            Use the user supplied number to index solution. Again, only</span>
 <span class="sd">            typically used from an external solver</span>
 <span class="sd">        """</span>
-        <span class="c1"># Make sure assembler variables are up to date</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Figure out the output file base name</span>
         <span class="n">baseName</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getOutputFileName</span><span class="p">(</span><span class="n">outputDir</span><span class="p">,</span> <span class="n">baseName</span><span class="p">,</span> <span class="n">number</span><span class="p">)</span>
 

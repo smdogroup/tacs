@@ -52,7 +52,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">tacs.TACS</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">tacs.problems.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">TACSProblem</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tacs.problems.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">TACSProblem</span><span class="p">,</span> <span class="n">updates_assembler_vars</span>
 
 
 <div class="viewcode-block" id="ModalProblem">
@@ -303,6 +303,7 @@
 
 <div class="viewcode-block" id="ModalProblem.evalFunctions">
 <a class="viewcode-back" href="../../../pytacs/modal.html#tacs.problems.ModalProblem.evalFunctions">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">evalFunctions</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">funcs</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">ignoreMissing</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Evaluate eigenvalues for problem. The functions corresponding to</span>
@@ -328,9 +329,6 @@
 <span class="sd">        &gt;&gt;&gt; # Result will look like (if ModalProblem has name of 'c1'):</span>
 <span class="sd">        &gt;&gt;&gt; # {'c1_eigsm.0':12354.10}</span>
 <span class="sd">        """</span>
-        <span class="c1"># Make sure assembler variables are up to date</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Check if user specified which eigvals to output</span>
         <span class="c1"># Otherwise, output them all</span>
         <span class="k">if</span> <span class="n">evalFuncs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -359,6 +357,7 @@
 
 <div class="viewcode-block" id="ModalProblem.evalFunctionsSens">
 <a class="viewcode-back" href="../../../pytacs/modal.html#tacs.problems.ModalProblem.evalFunctionsSens">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">evalFunctionsSens</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span> <span class="n">funcsSens</span><span class="p">,</span> <span class="n">evalFuncs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">includeDVSens</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">includeXptSens</span><span class="o">=</span><span class="kc">True</span>
     <span class="p">):</span>
@@ -388,9 +387,6 @@
 <span class="sd">        &gt;&gt;&gt; # Result will look like (if ModalProblem has name of 'c1'):</span>
 <span class="sd">        &gt;&gt;&gt; # {'c1_eigsm.0':{'struct':[1.234, ..., 7.89], 'Xpts':[3.14, ..., 1.59]}}</span>
 <span class="sd">        """</span>
-        <span class="c1"># Make sure assembler variables are up to date</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Check if user specified which eigvals to output</span>
         <span class="c1"># Otherwise, output them all</span>
         <span class="k">if</span> <span class="n">evalFuncs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -442,6 +438,7 @@
 
 <div class="viewcode-block" id="ModalProblem.solve">
 <a class="viewcode-back" href="../../../pytacs/modal.html#tacs.problems.ModalProblem.solve">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">solve</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Solve the eigenvalue problem.</span>
@@ -451,9 +448,6 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">callCounter</span> <span class="o">+=</span> <span class="mi">1</span>
 
         <span class="n">setupProblemTime</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-
-        <span class="c1"># Set problem vars to assembler</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
 
         <span class="n">initSolveTime</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
 
@@ -526,6 +520,7 @@
 
 <div class="viewcode-block" id="ModalProblem.writeSolution">
 <a class="viewcode-back" href="../../../pytacs/modal.html#tacs.problems.ModalProblem.writeSolution">[docs]</a>
+    <span class="nd">@updates_assembler_vars</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">writeSolution</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">outputDir</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">baseName</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">number</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">indices</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        This is a generic shell function that writes the output</span>
@@ -550,9 +545,6 @@
 <span class="sd">            If None, returns a solution for all modes.</span>
 <span class="sd">            Defaults to None.</span>
 <span class="sd">        """</span>
-        <span class="c1"># Make sure assembler variables are up-to-date</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_updateAssemblerVars</span><span class="p">()</span>
-
         <span class="c1"># Check input</span>
         <span class="k">if</span> <span class="n">outputDir</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">outputDir</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getOption</span><span class="p">(</span><span class="s2">"outputDir"</span><span class="p">)</span>
