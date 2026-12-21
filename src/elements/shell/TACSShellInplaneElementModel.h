@@ -114,6 +114,21 @@ class TACSShellInplaneLinearModel {
     }
   }
 
+  /**
+    Sensitivity of the directional derivative of the tying strain with
+    respect to the director field.
+
+    computeTyingStrainDeriv's output etyd depends on the director field d
+    only through the director derivative dd for this model, and
+    addComputeTyingStrainTranspose already gives d(detyd^{T}*etyd)/d(dd), so
+    there is nothing to add here. Kept so that TACSShellElement can call it
+    for every model.
+  */
+  template <int vars_per_node, class basis>
+  static void addTyingStrainDerivDirectorSens(const TacsScalar[],
+                                              const TacsScalar[],
+                                              TacsScalar[]) {}
+
   template <int vars_per_node, class basis>
   static void addComputeTyingStrainHessian(
       const TacsScalar alpha, const TacsScalar Xpts[], const TacsScalar fn[],
@@ -985,6 +1000,46 @@ class TACSShellInplaneNonlinearModel {
       if (res) {
         basis::template addInterpFieldsGradTranspose<vars_per_node, 3>(pt, dUxi,
                                                                        res);
+      }
+    }
+  }
+
+  /**
+    Sensitivity of the directional derivative of the tying strain with
+    respect to the director field.
+
+    The transverse shear components of this model's tying strain contain the
+    product d0*Uxi, so computeTyingStrainDeriv's output etyd contains
+    d0d*Uxi + d0*Uxid and depends on the director field d itself, not only
+    on its directional derivative dd. Given a seed detyd on etyd, accumulate
+    d(detyd^{T}*etyd)/d(d) into dd. The part of the sensitivity with respect
+    to dd is 0.5*detyd*(Xxi + Uxi), which addComputeTyingStrainTranspose
+    evaluated at (vars, d) with the seed detyd gives directly, and the parts
+    with respect to Xpts and fn come from TacsShellAddTyingStrainXptSens
+    evaluated at (varsd, dd).
+
+    @param varsd The directional derivative of the element variables
+    @param detyd The seed on etyd
+    @param dd The accumulated sensitivity with respect to the director field
+  */
+  template <int vars_per_node, class basis>
+  static void addTyingStrainDerivDirectorSens(const TacsScalar varsd[],
+                                              const TacsScalar detyd[],
+                                              TacsScalar dd[]) {
+    for (int index = 0; index < basis::NUM_TYING_POINTS; index++) {
+      const TacsShellTyingStrainComponent field = basis::getTyingField(index);
+      if (field == TACS_SHELL_G23_COMPONENT ||
+          field == TACS_SHELL_G13_COMPONENT) {
+        double pt[2];
+        basis::getTyingPoint(index, pt);
+
+        TacsScalar Uxid[6], dd0[3];
+        basis::template interpFieldsGrad<vars_per_node, 3>(pt, varsd, Uxid);
+        const int col = (field == TACS_SHELL_G23_COMPONENT) ? 1 : 0;
+        for (int i = 0; i < 3; i++) {
+          dd0[i] = 0.5 * detyd[index] * Uxid[2 * i + col];
+        }
+        basis::template addInterpFieldsTranspose<3, 3>(pt, dd0, dd);
       }
     }
   }
