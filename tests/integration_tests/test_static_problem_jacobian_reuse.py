@@ -292,8 +292,6 @@ class GetJacobianTest(unittest.TestCase):
 # ==============================================================================
 # Define static problem events
 # ==============================================================================
-# Each event object is a thing that can happen to a StaticProblem, and whether it should or should not result in the
-# stiffness matrix (Jacobian) or preconditioner being marked out of date, or being reassembled/refactored.
 
 
 @dataclasses.dataclass(frozen=True)
@@ -308,9 +306,10 @@ class Event:
     # Completes "when ...", e.g. "setLoadScale is called with a new value"
     description: str
     apply: Callable
-    # K's inputs are split in two: the problem setup (design variables, nodes, load scale and loads applied through
-    # auxiliary elements), which K depends on for every problem, and the state, which K depends on only for a
-    # nonlinear problem
+    # K's inputs are split in two:
+    # - the problem setup (design variables, nodes, load scale and loads applied through auxiliary elements), which K
+    # depends on for every problem, and
+    # - the state, which K depends on only for a nonlinear problem
     isChangingProblemSetup: bool = False
     isChangingState: bool = False
     isUpdatingJacobian: bool = False
@@ -591,8 +590,8 @@ def assertAtLeastOrExactly(testCase, count, expectedCount, isAtLeast, message):
 # ==============================================================================
 # Unit test generators
 # ==============================================================================
-# The functions below generate are used to generate a separate unit test for each event in EVENTS, saving us from
-# writing a lot of repetitive code.
+# The functions below generate a separate unit test for each event in EVENTS, saving us from writing a lot of repetitive
+# code.
 
 
 def makeJacobianInvalidationTest(event, isNonlinear):
@@ -606,7 +605,8 @@ def makeJacobianInvalidationTest(event, isNonlinear):
         when the event is applied,
         then
         - updatePreconditioner() on its own does not refactor the PC,
-        - the next updateJacobian() and updatePreconditioner() reassemble K and refactor the PC if this event is supposed to mark K out of date, and do neither if it is not.
+        - the next updateJacobian() and updatePreconditioner() reassemble K and refactor the PC if this event is
+        supposed to mark K out of date, and do neither if it is not.
         """
         problem = makeUpToDateProblem(isNonlinear)
         event.apply(problem)
