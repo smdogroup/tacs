@@ -22,7 +22,7 @@ import pyNastran.bdf as pn
 import tacs.TACS
 import tacs.elements
 import tacs.solvers
-from tacs.problems.base import TACSProblem
+from tacs.problems.base import TACSProblem, updates_assembler_vars
 
 
 class StaticProblem(TACSProblem):
@@ -942,6 +942,7 @@ class StaticProblem(TACSProblem):
         self.updateJacobian()
         self.updatePreconditioner()
 
+    @updates_assembler_vars
     def solve(self, Fext=None):
         """
         Solution of the static problem for current load set. The
@@ -958,10 +959,10 @@ class StaticProblem(TACSProblem):
 
         self.callCounter += 1
 
-        # Set problem vars to assembler
+        # The assembler vars were set by the decorator; zeroVariables pushes the
+        # zeroed state to the assembler itself, so it is safe to call afterwards
         if self.getOption("resetBeforeSolve"):
             self.zeroVariables()
-        self._updateAssemblerVars()
 
         # Check if we need to initialize
         self._initializeSolve()
@@ -1165,6 +1166,7 @@ class StaticProblem(TACSProblem):
 
     ####### Function eval/sensitivity methods ########
 
+    @updates_assembler_vars
     def evalFunctions(self, funcs, evalFuncs=None, ignoreMissing=False):
         """
         This is the main routine for returning useful information from
@@ -1192,9 +1194,6 @@ class StaticProblem(TACSProblem):
         >>> # {'cl_mass':12354.10}
         """
         startTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         if evalFuncs is None:
             evalFuncs = sorted(list(self.functionList))
@@ -1254,6 +1253,7 @@ class StaticProblem(TACSProblem):
             )
             self._pp("+--------------------------------------------------+")
 
+    @updates_assembler_vars
     def evalFunctionsSens(
         self, funcsSens, evalFuncs=None, includeDVSens=True, includeXptSens=True
     ):
@@ -1285,9 +1285,6 @@ class StaticProblem(TACSProblem):
         """
 
         startTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         if evalFuncs is None:
             evalFuncs = sorted(list(self.functionList))
@@ -1395,6 +1392,7 @@ class StaticProblem(TACSProblem):
             )
             self._pp("+--------------------------------------------------+")
 
+    @updates_assembler_vars
     def addSVSens(self, evalFuncs, svSensList):
         """
         Add the state variable partial sensitivity to the ADjoint RHS for given evalFuncs
@@ -1407,9 +1405,6 @@ class StaticProblem(TACSProblem):
         svSensList : list[tacs.TACS.Vec] or list[numpy.ndarray]
             List of sensitivity vectors to add partial sensitivity to
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         # Get list of TACS function handles from evalFuncs
         funcHandles = [
             self.functionList[f] for f in evalFuncs if f in self.functionList
@@ -1433,6 +1428,7 @@ class StaticProblem(TACSProblem):
             for svSensArray, svSensBVec in zip(svSensList, svSensBVecList, strict=True):
                 svSensArray[:] = svSensBVec.getArray()
 
+    @updates_assembler_vars
     def addDVSens(self, evalFuncs, dvSensList, scale=1.0):
         """
         Add partial sensitivity contribution due to design vars for evalFuncs
@@ -1448,9 +1444,6 @@ class StaticProblem(TACSProblem):
         scale : float
             Scalar to multiply partial sensitivity by. Defaults to 1.0
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         # Get list of TACS function handles from evalFuncs
         funcHandles = [
             self.functionList[f] for f in evalFuncs if f in self.functionList
@@ -1478,6 +1471,7 @@ class StaticProblem(TACSProblem):
                 # Copy values to numpy array
                 dvSensArray[:] = dvSensBVec.getArray()
 
+    @updates_assembler_vars
     def addAdjointResProducts(self, adjointlist, dvSensList, scale=-1.0):
         """
         Add the adjoint product contribution to the design variable sensitivity arrays
@@ -1493,9 +1487,6 @@ class StaticProblem(TACSProblem):
         scale : float
             Scalar to multiply product by. Defaults to -1.0
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         # Create a tacs BVec copy for the operation if the output is a numpy array
         if isinstance(adjointlist[0], np.ndarray):
             adjointBVeclist = [
@@ -1531,6 +1522,7 @@ class StaticProblem(TACSProblem):
                 # Copy values to numpy array
                 dvSensArray[:] = dvSensBVec.getArray()
 
+    @updates_assembler_vars
     def addXptSens(self, evalFuncs, xptSensList, scale=1.0):
         """
         Add partial sensitivity contribution due to nodal coordinates for evalFuncs
@@ -1546,9 +1538,6 @@ class StaticProblem(TACSProblem):
         scale : float
             Scalar to multiply partial sensitivity by. Defaults to 1.0
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         # Get list of TACS function handles from evalFuncs
         funcHandles = [
             self.functionList[f] for f in evalFuncs if f in self.functionList
@@ -1578,6 +1567,7 @@ class StaticProblem(TACSProblem):
                 # Copy values to numpy array
                 xptSensArray[:] = xptSensBVec.getArray()
 
+    @updates_assembler_vars
     def addAdjointResXptSensProducts(self, adjointlist, xptSensList, scale=-1.0):
         """
         Add the adjoint product contribution to the nodal coordinates sensitivity arrays
@@ -1593,9 +1583,6 @@ class StaticProblem(TACSProblem):
         scale : float
             Scalar to multiply product by. Defaults to -1.0
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         # Create a tacs BVec copy for the operation if the output is a numpy array
         if isinstance(adjointlist[0], np.ndarray):
             adjointBVeclist = [
@@ -1634,6 +1621,7 @@ class StaticProblem(TACSProblem):
                 # Copy values to numpy array
                 xptSensArray[:] = xptSensBVec.getArray()
 
+    @updates_assembler_vars
     def getResidual(self, res, Fext=None):
         """
         This routine is used to evaluate directly the structural
@@ -1649,9 +1637,6 @@ class StaticProblem(TACSProblem):
             to applied to RHS of the static problem.
 
         """
-        # Make sure assembler variables are up-to-date
-        self._updateAssemblerVars()
-
         # Determine if the user vector is a BVec or numpy array
         if isinstance(res, tacs.TACS.Vec):
             resArray = None
@@ -1731,6 +1716,7 @@ class StaticProblem(TACSProblem):
             elif isinstance(externalForceVec, tacs.TACS.Vec):
                 externalForceVec.axpy(-1.0, self._arrayToVec(internalForceVec))
 
+    @updates_assembler_vars
     def getJacobian(self):
         """Get the problem's Jacobian in sciPy sparse matrix format
 
@@ -1741,11 +1727,11 @@ class StaticProblem(TACSProblem):
             scipy.sparse.bsr_matrices (A, B, C, D) if Jacobian is a TACSSchurMat
         """
         # Make sure stiffness mat is up-to-date
-        self._updateAssemblerVars()
         self._initializeSolve()
         # Return copy of scipy mat
         return copy.deepcopy(self.K.getMat())
 
+    @updates_assembler_vars
     def addJacVecProduct(self, phi, prod, scale=1.0, transpose=False):
         """
         Adds product of Jacobian (or its transpose) and input vector into output vector as shown below:
@@ -1767,9 +1753,6 @@ class StaticProblem(TACSProblem):
         """
         # Create a tacs bvec copy of the input vector
         self.copyToTACSVec(phi, self.phi)
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         if transpose:
             self.K.multTranspose(self.phi, self.res)
@@ -1798,6 +1781,7 @@ class StaticProblem(TACSProblem):
         self.F.zeroEntries()
         self.auxElems = tacs.TACS.AuxElements()
 
+    @updates_assembler_vars
     def solveForward(self, rhs, psi):
         """Solve a linear system using the structural Jacobian.
 
@@ -1812,9 +1796,6 @@ class StaticProblem(TACSProblem):
         """
         self.copyToTACSVec(rhs, self.rhs)
         self.copyToTACSVec(psi, self.update)
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         # Check if we need to initialize
         self._initializeSolve()
@@ -1832,6 +1813,7 @@ class StaticProblem(TACSProblem):
         # Copy output values back to user vectors
         self.copyFromTACSVec(self.update, psi)
 
+    @updates_assembler_vars
     def solveAdjoint(self, rhs, phi):
         """
         Solve the structural adjoint.
@@ -1843,9 +1825,6 @@ class StaticProblem(TACSProblem):
         phi : tacs.TACS.Vec or numpy.ndarray
             BVec or numpy array into which the adjoint is saved
         """
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         # Check if we need to initialize
         self._initializeSolve()
@@ -1969,6 +1948,7 @@ class StaticProblem(TACSProblem):
                 baseName = baseName + "_%3.3d" % self.callCounter
         return os.path.join(outputDir, baseName)
 
+    @updates_assembler_vars
     def writeSolution(self, outputDir=None, baseName=None, number=None):
         """
         This is a generic shell function that writes the output
@@ -1989,9 +1969,6 @@ class StaticProblem(TACSProblem):
             Use the user supplied number to index solution. Again, only
             typically used from an external solver
         """
-        # Make sure assembler variables are up to date
-        self._updateAssemblerVars()
-
         # Figure out the output file base name
         baseName = self.getOutputFileName(outputDir, baseName, number)
 

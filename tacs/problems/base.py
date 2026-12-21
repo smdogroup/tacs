@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import warnings
 from collections import OrderedDict
+from functools import wraps
 
 import numpy as np
 import numpy.typing as npt
@@ -16,6 +17,19 @@ from mpi4py import MPI
 
 import tacs.TACS
 from ..system import TACSSystem
+
+
+# Define decorator for problem methods that read from or write to the assembler.
+# The decorated method's problem must define `_updateAssemblerVars`, which
+# pushes the problem's design variables, node locations, state variables and
+# auxiliary elements to the shared assembler before the method body runs.
+def updates_assembler_vars(method):
+    @wraps(method)
+    def wrapped_method(self, *args, **kwargs):
+        self._updateAssemblerVars()
+        return method(self, *args, **kwargs)
+
+    return wrapped_method
 
 
 class TACSProblem(TACSSystem):

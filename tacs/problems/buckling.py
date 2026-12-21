@@ -15,7 +15,7 @@ import time
 import numpy as np
 
 import tacs.TACS
-from .base import TACSProblem
+from .base import TACSProblem, updates_assembler_vars
 
 
 class BucklingProblem(TACSProblem):
@@ -264,6 +264,7 @@ class BucklingProblem(TACSProblem):
         """
         self._TACSWarning("addFunction method not supported for this class.")
 
+    @updates_assembler_vars
     def evalFunctions(self, funcs, evalFuncs=None, ignoreMissing=False):
         """
         Evaluate eigenvalues for problem. The functions corresponding to
@@ -289,9 +290,6 @@ class BucklingProblem(TACSProblem):
         >>> # Result will look like (if bucklingProblem has name of 'c1'):
         >>> # {'c1_eigsm.0':12354.10}
         """
-        # Make sure assembler variables are up to date
-        self._updateAssemblerVars()
-
         # Check if user specified which eigvals to output
         # Otherwise, output them all
         if evalFuncs is None:
@@ -317,6 +315,7 @@ class BucklingProblem(TACSProblem):
             key = f"{self.name}_{funcName}"
             funcs[key], _ = self.getVariables(mode_i)
 
+    @updates_assembler_vars
     def evalFunctionsSens(
         self, funcsSens, evalFuncs=None, includeDVSens=True, includeXptSens=True
     ):
@@ -346,9 +345,6 @@ class BucklingProblem(TACSProblem):
         >>> # Result will look like (if bucklingProblem has name of 'c1'):
         >>> # {'c1_eigsm.0':{'struct':[1.234, ..., 7.89], 'Xpts':[3.14, ..., 1.59]}}
         """
-        # Make sure assembler variables are up to date
-        self._updateAssemblerVars()
-
         # Check if user specified which eigvals to output
         # Otherwise, output them all
         if evalFuncs is None:
@@ -805,6 +801,7 @@ class BucklingProblem(TACSProblem):
         tacs.elements.RBE2.setScalingParameters(c1, c2)
         tacs.elements.RBE3.setScalingParameters(c1, c2)
 
+    @updates_assembler_vars
     def solve(self, Fext=None, u0=None):
         """
         Solve the eigenvalue problem. The
@@ -825,9 +822,6 @@ class BucklingProblem(TACSProblem):
         self.callCounter += 1
 
         setupProblemTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         # states were not prescribed, pass in forces
         if u0 is None:
@@ -933,6 +927,7 @@ class BucklingProblem(TACSProblem):
         eigVal, err = self.buckleSolver.extractEigenvalue(index)
         return err
 
+    @updates_assembler_vars
     def addXptSens(self, indices, xptSensList, scale=1.0):
         """
         Add partial sensitivity contribution due to nodal coordinates for eigenvalue
@@ -948,9 +943,6 @@ class BucklingProblem(TACSProblem):
         scale : float
             Scalar to multiply partial sensitivity by. Defaults to 1.0
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         for index, xptSens in zip(indices, xptSensList, strict=True):
             # Create a tacs BVec copy for the operation if the output is a numpy array
             if isinstance(xptSens, np.ndarray):
@@ -970,6 +962,7 @@ class BucklingProblem(TACSProblem):
                 # Copy values to numpy array
                 xptSens[:] = xptSensBVec.getArray()
 
+    @updates_assembler_vars
     def addDVSens(self, indices, dvSensList, scale=1.0):
         """
         Add partial sensitivity contribution due to design variables for eigenvalue
@@ -985,9 +978,6 @@ class BucklingProblem(TACSProblem):
         scale : float
             Scalar to multiply partial sensitivity by. Defaults to 1.0
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         for index, dvSens in zip(indices, dvSensList, strict=True):
             # Create a tacs BVec copy for the operation if the output is a numpy array
             if isinstance(dvSens, np.ndarray):
@@ -1007,6 +997,7 @@ class BucklingProblem(TACSProblem):
                 # Copy values to numpy array
                 dvSens[:] = dvSensBVec.getArray()
 
+    @updates_assembler_vars
     def evalSVSens(self, indices, svSensList):
         """
         Add partial sensitivity contribution due to state variables for eigenvalue
@@ -1019,9 +1010,6 @@ class BucklingProblem(TACSProblem):
         svSensList : list[tacs.TACS.Vec] or list[numpy.ndarray]
             List of sensitivity vectors to add partial sensitivity to
         """
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
-
         for index, svSens in zip(indices, svSensList, strict=True):
             # Create a tacs BVec copy for the operation if the output is a numpy array
             if isinstance(svSens, np.ndarray):
@@ -1041,6 +1029,7 @@ class BucklingProblem(TACSProblem):
                 # Copy values to numpy array
                 svSens[:] = svSensBVec.getArray()
 
+    @updates_assembler_vars
     def writeSolution(self, outputDir=None, baseName=None, number=None, indices=None):
         """
         This is a generic shell function that writes the output
@@ -1065,9 +1054,6 @@ class BucklingProblem(TACSProblem):
             If None, returns a solution for all modes.
             Defaults to None.
         """
-        # Make sure assembler variables are up-to-date
-        self._updateAssemblerVars()
-
         # Check input
         if outputDir is None:
             outputDir = self.getOption("outputDir")
