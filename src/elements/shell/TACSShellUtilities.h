@@ -3,6 +3,7 @@
 
 #include "TACSElementAlgebra.h"
 #include "TACSElementVerification.h"
+#include "TACSShellConstitutive.h"
 #include "TACSShellElementTransform.h"
 
 inline void TacsShellAssembleFrame(const TacsScalar Xxi[], const TacsScalar n[],
@@ -342,6 +343,62 @@ void TacsShellComputeNodeNormals(const TacsScalar Xpts[], TacsScalar fn[],
 }
 
 /**
+  Sensitivity of TacsShellComputeNodeNormals with respect to Xpts.
+
+  Given a seed dfn on the per-node normalized frame normals fn computed by
+  TacsShellComputeNodeNormals, accumulate dXpts += d(dfn^T*fn)/d(Xpts).
+
+  @param Xpts The node locations for the shell element
+  @param dfn The seed on the per-node normal directions, size 3*NUM_NODES
+  @param dXpts The accumulated sensitivity with respect to Xpts
+*/
+template <class basis>
+void TacsShellAddNodeNormalsSens(const TacsScalar Xpts[],
+                                 const TacsScalar dfn[], TacsScalar dXpts[]) {
+  for (int i = 0; i < basis::NUM_NODES; i++) {
+    double pt[2];
+    basis::getNodePoint(i, pt);
+
+    // Recompute the forward quantities needed for the reverse sweep
+    TacsScalar Xxi[6];
+    basis::template interpFieldsGrad<3, 3>(pt, Xpts, Xxi);
+
+    TacsScalar a[3], b[3];
+    a[0] = Xxi[0];
+    a[1] = Xxi[2];
+    a[2] = Xxi[4];
+
+    b[0] = Xxi[1];
+    b[1] = Xxi[3];
+    b[2] = Xxi[5];
+
+    TacsScalar raw[3];
+    crossProduct(a, b, raw);
+
+    // Reverse sweep: fn = normalize(raw)
+    TacsScalar draw[3] = {dfn[3 * i], dfn[3 * i + 1], dfn[3 * i + 2]};
+    TacsScalar sAnrm;
+    vec3NormalizeSens(raw, &sAnrm, draw);
+
+    // raw = cross(a, b): da += cross(b, draw), db += cross(draw, a)
+    TacsScalar da[3], db[3];
+    crossProduct(b, draw, da);
+    crossProduct(draw, a, db);
+
+    TacsScalar dXxi[6];
+    dXxi[0] = da[0];
+    dXxi[2] = da[1];
+    dXxi[4] = da[2];
+
+    dXxi[1] = db[0];
+    dXxi[3] = db[1];
+    dXxi[5] = db[2];
+
+    basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dXpts);
+  }
+}
+
+/**
   Compute the displacement gradient of the constant and through-thickness
   rate of change of the displacements.
 
@@ -512,6 +569,181 @@ TacsScalar TacsShellComputeDispGradDeriv(
   mat3x3TransMatMult(T, tmp, u0xd);
 
   return detXd;
+}
+
+/**
+  Sensitivity of TacsShellComputeDispGrad with respect to Xxi, n0, fn, T and
+  d (the state-variable/vars direction is handled separately by
+  TacsShellAddDispGradSens).
+
+  Given adjoint seeds du0x/du1x on the two matrix outputs of
+  TacsShellComputeDispGrad and ddetXd on its scalar detXd return value,
+  accumulate the corresponding sensitivities into dXxi, dn0, dfn, dT, dd.
+
+  @param pt The parametric point
+  @param Xpts The node locations for the element (unused by the forward
+              function's own body; kept for signature symmetry)
+  @param vars The element variables (fixed; only used to rebuild u0xi)
+  @param fn The frame normal directions at each node
+  @param d The director field at each node
+  @param Xxi The in-plane coordinate derivatives
+  @param n0 The interpolated frame normal direction
+  @param T The transformation to local coordinates
+  @param XdinvT Product of inverse of the Jacobian trans. and T
+  @param XdinvzT Product of z-derivative of Jac. trans. inv. and T
+  @param du0x Seed on u0x
+  @param du1x Seed on u1x
+  @param ddetXd Seed on detXd
+  @param dXxi Xxi sensitivity (accumulated)
+  @param dn0 n0 sensitivity (accumulated)
+  @param dfn Nodal fn sensitivity (accumulated)
+  @param dT T sensitivity (accumulated)
+  @param dd Nodal director-field sensitivity (accumulated)
+
+*/
+template <int vars_per_node, class basis>
+void TacsShellComputeDispGradXptSens(
+    const double pt[], const TacsScalar Xpts[], const TacsScalar vars[],
+    const TacsScalar fn[], const TacsScalar d[], const TacsScalar Xxi[],
+    const TacsScalar n0[], const TacsScalar T[], const TacsScalar XdinvT[],
+    const TacsScalar XdinvzT[], const TacsScalar du0x[],
+    const TacsScalar du1x[], const TacsScalar ddetXd, TacsScalar dXxi[],
+    TacsScalar dn0[], TacsScalar dfn[], TacsScalar dT[], TacsScalar dd[]) {
+  // Recompute the forward quantities needed for the reverse sweep (mirrors
+  // TacsShellComputeDispGrad's own body)
+  TacsScalar nxi[6];
+  basis::template interpFieldsGrad<3, 3>(pt, fn, nxi);
+
+  TacsScalar Xd[9], Xdz[9];
+  TacsShellAssembleFrame(Xxi, n0, Xd);
+  TacsShellAssembleFrame(nxi, Xdz);
+
+  TacsScalar Xdinv[9];
+  TacsScalar detXd = inv3x3(Xd, Xdinv);
+
+  TacsScalar negXdinvXdz[9];
+  mat3x3MatMult(Xdinv, Xdz, negXdinvXdz);
+  for (int i = 0; i < 9; i++) {
+    negXdinvXdz[i] *= -1.0;
+  }
+
+  TacsScalar d0[3], d0xi[6];
+  basis::template interpFields<3, 3>(pt, d, d0);
+  basis::template interpFieldsGrad<3, 3>(pt, d, d0xi);
+
+  TacsScalar u0xi[6];
+  basis::template interpFieldsGrad<vars_per_node, 3>(pt, vars, u0xi);
+
+  TacsScalar U[9], V[9];
+  TacsShellAssembleFrame(u0xi, d0, U);
+  TacsShellAssembleFrame(d0xi, V);
+
+  TacsScalar tmp1[9], tmp2[9];
+  mat3x3MatMult(V, XdinvT, tmp1);
+  mat3x3MatMultAdd(U, XdinvzT, tmp1);
+  mat3x3MatMult(U, XdinvT, tmp2);
+
+  // ---- Reverse sweep ----
+  TacsScalar dtmp1[9], dtmp2[9], tmp[9];
+
+  // u0x = T^{T}*tmp2
+  mat3x3MatMult(T, du0x, dtmp2);
+  mat3x3MatTransMult(tmp2, du0x, tmp);
+  for (int i = 0; i < 9; i++) dT[i] += tmp[i];
+
+  // u1x = T^{T}*tmp1
+  mat3x3MatMult(T, du1x, dtmp1);
+  mat3x3MatTransMult(tmp1, du1x, tmp);
+  for (int i = 0; i < 9; i++) dT[i] += tmp[i];
+
+  // tmp2 = U*XdinvT
+  TacsScalar dU[9], dV[9], dXdinvT[9], dXdinvzT[9];
+  mat3x3MatTransMult(dtmp2, XdinvT, dU);
+  mat3x3TransMatMult(U, dtmp2, dXdinvT);
+
+  // tmp1 = V*XdinvT + U*XdinvzT
+  mat3x3MatTransMult(dtmp1, XdinvT, dV);
+  mat3x3TransMatMult(V, dtmp1, tmp);
+  for (int i = 0; i < 9; i++) dXdinvT[i] += tmp[i];
+
+  mat3x3MatTransMult(dtmp1, XdinvzT, tmp);
+  for (int i = 0; i < 9; i++) dU[i] += tmp[i];
+  mat3x3TransMatMult(U, dtmp1, dXdinvzT);
+
+  // XdinvzT = negXdinvXdz*XdinvT
+  TacsScalar dnegXdinvXdz[9];
+  mat3x3MatTransMult(dXdinvzT, XdinvT, dnegXdinvXdz);
+  mat3x3TransMatMult(negXdinvXdz, dXdinvzT, tmp);
+  for (int i = 0; i < 9; i++) dXdinvT[i] += tmp[i];
+
+  // XdinvT = Xdinv*T
+  TacsScalar dXdinv[9];
+  mat3x3MatTransMult(dXdinvT, T, dXdinv);
+  mat3x3TransMatMult(Xdinv, dXdinvT, tmp);
+  for (int i = 0; i < 9; i++) dT[i] += tmp[i];
+
+  // negXdinvXdz = -Xdinv*Xdz => the seed on the unscaled product Xdinv*Xdz
+  // is -dnegXdinvXdz
+  TacsScalar dCprime[9], dXdz[9];
+  for (int i = 0; i < 9; i++) dCprime[i] = -dnegXdinvXdz[i];
+  mat3x3MatTransMult(dCprime, Xdz, tmp);
+  for (int i = 0; i < 9; i++) dXdinv[i] += tmp[i];
+  mat3x3TransMatMult(Xdinv, dCprime, dXdz);
+
+  // detXd = det(Xd): dXd += ddetXd*detXd*Xdinv^{T}
+  TacsScalar dXd[9];
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      dXd[3 * i + j] = ddetXd * detXd * Xdinv[3 * j + i];
+    }
+  }
+
+  // Xdinv = inv3x3(Xd): dXd += -Xdinv^{T}*dXdinv*Xdinv^{T}
+  TacsScalar dXd_inv[9];
+  inv3x3Sens(Xdinv, dXdinv, dXd_inv);
+  for (int i = 0; i < 9; i++) dXd[i] += dXd_inv[i];
+
+  // Xd = assembleFrame(Xxi, n0)
+  dXxi[0] += dXd[0];
+  dXxi[1] += dXd[1];
+  dXxi[2] += dXd[3];
+  dXxi[3] += dXd[4];
+  dXxi[4] += dXd[6];
+  dXxi[5] += dXd[7];
+
+  dn0[0] += dXd[2];
+  dn0[1] += dXd[5];
+  dn0[2] += dXd[8];
+
+  // Xdz = assembleFrame(nxi) (no third column, no fn-direction term there)
+  TacsScalar dnxi[6];
+  dnxi[0] = dXdz[0];
+  dnxi[1] = dXdz[1];
+  dnxi[2] = dXdz[3];
+  dnxi[3] = dXdz[4];
+  dnxi[4] = dXdz[6];
+  dnxi[5] = dXdz[7];
+
+  basis::template addInterpFieldsGradTranspose<3, 3>(pt, dnxi, dfn);
+
+  // U = assembleFrame(u0xi, d0): only the d0 (third column) direction is
+  // differentiated here (u0xi is the vars direction, handled elsewhere)
+  TacsScalar dd0[3];
+  dd0[0] = dU[2];
+  dd0[1] = dU[5];
+  dd0[2] = dU[8];
+
+  // V = assembleFrame(d0xi)
+  TacsScalar dd0xi[6];
+  dd0xi[0] = dV[0];
+  dd0xi[1] = dV[1];
+  dd0xi[2] = dV[3];
+  dd0xi[3] = dV[4];
+  dd0xi[4] = dV[6];
+  dd0xi[5] = dV[7];
+
+  basis::template addInterpFieldsTranspose<3, 3>(pt, dd0, dd);
+  basis::template addInterpFieldsGradTranspose<3, 3>(pt, dd0xi, dd);
 }
 
 /**
@@ -704,7 +936,8 @@ void TacsShellComputeDrillStrain(TACSShellTransform *transform,
   @param Tn The transformation at each node
   @param u0xn The derivative of the displacements at each node
   @param Ctn The rotation matrix at each node
-  @param etn The drill strain penalty value at each node
+  @param etn The drill strain penalty value at each node, or NULL if the
+             caller only needs the derivative etnd
 */
 template <int vars_per_node, int offset, class basis, class director,
           class model>
@@ -758,8 +991,11 @@ void TacsShellComputeDrillStrainDeriv(
     mat3x3MatMult(u0xnd, &XdinvTn[9 * i], tmp);
     mat3x3TransMatMult(&Tn[9 * i], tmp, u0xnd);
 
-    etn[i] = director::evalDrillStrainDeriv(&u0xn[9 * i], &Ctn[9 * i], u0xnd,
-                                            Ctnd, &etnd[i]);
+    TacsScalar et = director::evalDrillStrainDeriv(&u0xn[9 * i], &Ctn[9 * i],
+                                                   u0xnd, Ctnd, &etnd[i]);
+    if (etn) {
+      etn[i] = et;
+    }
   }
 }
 
@@ -814,6 +1050,266 @@ void TacsShellAddDrillStrainSens(const TacsScalar Xdn[], const TacsScalar fn[],
     // points
     basis::template addInterpFieldsGradTranspose<vars_per_node, 3>(pt, du0xi,
                                                                    res);
+  }
+}
+
+/**
+  Add the Xpts/fn sensitivity of the drilling strain penalty
+
+  Given a per-node adjoint seed detn on the drill strain penalty etn computed
+  by TacsShellComputeDrillStrain(Deriv), accumulate the corresponding
+  sensitivity into dfdXpts (through each node's own Xxi) and dfn (through
+  each node's own fn, closed later by TacsShellAddNodeNormalsSens). No
+  vars-direction work is added here (that is TacsShellAddDrillStrainSens's
+  job, unchanged).
+
+  @param transform Transformation object
+  @param Xdn The frame derivatives at each node
+  @param fn The frame normals at each node
+  @param vars The state variable values
+  @param XdinvTn Computed inverse frame times transformation at each node
+  @param Tn The transformation at each node
+  @param u0xn The derivative of the displacements at each node
+  @param Ctn The rotation matrix at each node
+  @param detn The adjoint seed on the drill strain penalty at each node
+  @param dfdXpts The accumulated sensitivity with respect to Xpts
+  @param dfn The accumulated sensitivity with respect to the nodal fn field
+*/
+template <int vars_per_node, int offset, class basis, class director,
+          class model>
+void TacsShellAddDrillStrainXptSens(
+    TACSShellTransform *transform, const TacsScalar Xdn[],
+    const TacsScalar fn[], const TacsScalar vars[], const TacsScalar XdinvTn[],
+    const TacsScalar Tn[], const TacsScalar u0xn[], const TacsScalar Ctn[],
+    const TacsScalar detn[], TacsScalar dfdXpts[], TacsScalar dfn[]) {
+  for (int i = 0; i < basis::NUM_NODES; i++) {
+    double pt[2];
+    basis::getNodePoint(i, pt);
+
+    // Recompute the forward quantities needed for the reverse sweep (mirrors
+    // TacsShellComputeDrillStrain's per-node body)
+    TacsScalar Xxi[6];
+    TacsShellExtractFrame(&Xdn[9 * i], Xxi);
+
+    TacsScalar Xdinv[9];
+    inv3x3(&Xdn[9 * i], Xdinv);
+
+    TacsScalar u0xi[6];
+    basis::template interpFieldsGrad<vars_per_node, 3>(pt, vars, u0xi);
+    TacsScalar u0xnLocal[9];
+    TacsShellAssembleFrame(u0xi, u0xnLocal);  // [u0,xi; 0]
+
+    TacsScalar C[9];
+    director::template computeRotationMat<vars_per_node, offset, 1>(
+        &vars[vars_per_node * i], C);
+
+    const TacsScalar *T = &Tn[9 * i];
+    const TacsScalar *XdinvT = &XdinvTn[9 * i];
+
+    // ---- Reverse sweep ----
+    TacsScalar du0x[9], dCt[9];
+    director::evalDrillStrainSens(detn[i], &u0xn[9 * i], &Ctn[9 * i], du0x,
+                                  dCt);
+
+    TacsScalar dT[9];
+    memset(dT, 0, sizeof(dT));
+
+    // u0x = T^{T}*tmp, tmp = u0xnLocal*XdinvT
+    TacsScalar tmp[9], dtmp[9];
+    mat3x3MatMult(u0xnLocal, XdinvT, tmp);
+    mat3x3MatMult(T, du0x, dtmp);
+    TacsScalar dTloc[9];
+    mat3x3MatTransMult(tmp, du0x, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // tmp = u0xnLocal*XdinvT (only need dXdinvT; u0xnLocal is vars-direction,
+    // not differentiated here)
+    TacsScalar dXdinvT[9];
+    mat3x3TransMatMult(u0xnLocal, dtmp, dXdinvT);
+
+    // Ct = T^{T}*M, M = C*T
+    TacsScalar M[9];
+    mat3x3MatMult(C, T, M);
+    TacsScalar dM[9];
+    mat3x3MatMult(T, dCt, dM);
+    mat3x3MatTransMult(M, dCt, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // M = C*T
+    mat3x3TransMatMult(C, dM, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // XdinvT = Xdinv*T
+    TacsScalar dXdinv[9];
+    mat3x3MatTransMult(dXdinvT, T, dXdinv);
+    mat3x3TransMatMult(Xdinv, dXdinvT, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // Xdinv = inv3x3(Xdn_i): dXdn += -Xdinv^{T}*dXdinv*Xdinv^{T}
+    TacsScalar dXdn[9];
+    inv3x3Sens(Xdinv, dXdinv, dXdn);
+
+    // T = transform->computeTransform(Xxi, fn_i)
+    TacsScalar dXxi[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    TacsScalar dfnLocal[3] = {0.0, 0.0, 0.0};
+    transform->addTransformSens(Xxi, &fn[3 * i], dT, dXxi, dfnLocal);
+
+    // Xdn_i = assembleFrame(Xxi, fn_i): fold in the Xdinv-adjoint contribution
+    dXxi[0] += dXdn[0];
+    dXxi[1] += dXdn[1];
+    dXxi[2] += dXdn[3];
+    dXxi[3] += dXdn[4];
+    dXxi[4] += dXdn[6];
+    dXxi[5] += dXdn[7];
+
+    dfnLocal[0] += dXdn[2];
+    dfnLocal[1] += dXdn[5];
+    dfnLocal[2] += dXdn[8];
+
+    // Xxi_i = basis::interpFieldsGrad(pt_i, Xpts) directly at node i's own
+    // parametric point
+    basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
+
+    dfn[3 * i] += dfnLocal[0];
+    dfn[3 * i + 1] += dfnLocal[1];
+    dfn[3 * i + 2] += dfnLocal[2];
+  }
+}
+
+/**
+  Add the Xpts/fn sensitivity of the psi-direction drill strain penalty
+  (etnd, computed by TacsShellComputeDrillStrainDeriv), for the
+  psi-direction ("chain 1") adjoint pass of addAdjResXptProduct.
+
+  Given a per-node adjoint seed detn on the psi-direction drill strain
+  penalty etnd = evalDrillStrainDeriv(u0xn, Ctn, u0xnd, Ctnd), accumulate
+  the corresponding Xpts/fn sensitivity into dfdXpts/dfn.
+
+  Unlike TacsShellComputeDispGradXptSens and model::addTyingStrainXptSens
+  (whose psi-direction closures are obtained by a bare vars->psi, d->dd
+  argument substitution, since u0x/u1x/tying-strain are all LINEAR
+  interpolations of the state), the drill strain's rotation matrix C(q) is
+  NONLINEAR in q: Ctnd = T^{T}*Cd*T uses Cd = computeRotationMatDeriv(vars,
+  varsd) jointly, not a substituted computeRotationMat(varsd). This is a
+  separate sibling function -- not a call-site substitution -- because
+  TacsShellAddDrillStrainXptSens has no hook for a second (vars, varsd)
+  pair.
+
+  @param transform Transformation object
+  @param Xdn The frame derivatives at each node
+  @param fn The frame normals at each node
+  @param vars The state variable values (primal)
+  @param varsd The perturbation direction (psi)
+  @param XdinvTn Computed inverse frame times transformation at each node
+  @param Tn The transformation at each node
+  @param u0xn The derivative of the displacements at each node (primal)
+  @param Ctn The rotation matrix at each node (primal)
+  @param detn The adjoint seed on the psi-direction drill strain penalty
+  @param dfdXpts The accumulated sensitivity with respect to Xpts
+  @param dfn The accumulated sensitivity with respect to the nodal fn field
+*/
+template <int vars_per_node, int offset, class basis, class director,
+          class model>
+void TacsShellAddDrillStrainXptSensDeriv(
+    TACSShellTransform *transform, const TacsScalar Xdn[],
+    const TacsScalar fn[], const TacsScalar vars[], const TacsScalar varsd[],
+    const TacsScalar XdinvTn[], const TacsScalar Tn[], const TacsScalar u0xn[],
+    const TacsScalar Ctn[], const TacsScalar detn[], TacsScalar dfdXpts[],
+    TacsScalar dfn[]) {
+  for (int i = 0; i < basis::NUM_NODES; i++) {
+    double pt[2];
+    basis::getNodePoint(i, pt);
+
+    // Recompute the forward quantities needed for the reverse sweep (mirrors
+    // TacsShellComputeDrillStrainDeriv's per-node psi-direction body)
+    TacsScalar Xxi[6];
+    TacsShellExtractFrame(&Xdn[9 * i], Xxi);
+
+    TacsScalar Xdinv[9];
+    inv3x3(&Xdn[9 * i], Xdinv);
+
+    TacsScalar u0xid[6];
+    basis::template interpFieldsGrad<vars_per_node, 3>(pt, varsd, u0xid);
+    TacsScalar u0xnLocald[9];
+    TacsShellAssembleFrame(u0xid, u0xnLocald);  // [u0,xi^psi; 0]
+
+    TacsScalar C[9], Cd[9];
+    director::template computeRotationMatDeriv<vars_per_node, offset, 1>(
+        &vars[vars_per_node * i], &varsd[vars_per_node * i], C, Cd);
+
+    const TacsScalar *T = &Tn[9 * i];
+    const TacsScalar *XdinvT = &XdinvTn[9 * i];
+
+    // ---- Reverse sweep ----
+    // etnd = evalDrillStrainDeriv(u0xn, Ctn, u0xnd, Ctnd) is linear in
+    // (u0xnd, Ctnd) with base-point-independent coefficients, so
+    // evalDrillStrainSens is the correct adjoint here too (u0xn/Ctn args
+    // are accepted but unused by its own implementation).
+    TacsScalar du0x[9], dCt[9];
+    director::evalDrillStrainSens(detn[i], &u0xn[9 * i], &Ctn[9 * i], du0x,
+                                  dCt);
+
+    TacsScalar dT[9];
+    memset(dT, 0, sizeof(dT));
+
+    // u0xnd = T^{T}*tmp, tmp = u0xnLocald*XdinvT
+    TacsScalar tmp[9], dtmp[9];
+    mat3x3MatMult(u0xnLocald, XdinvT, tmp);
+    mat3x3MatMult(T, du0x, dtmp);
+    TacsScalar dTloc[9];
+    mat3x3MatTransMult(tmp, du0x, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // tmp = u0xnLocald*XdinvT (only need dXdinvT; u0xnLocald is
+    // psi-direction, not differentiated here)
+    TacsScalar dXdinvT[9];
+    mat3x3TransMatMult(u0xnLocald, dtmp, dXdinvT);
+
+    // Ctnd = T^{T}*M, M = Cd*T
+    TacsScalar M[9];
+    mat3x3MatMult(Cd, T, M);
+    TacsScalar dM[9];
+    mat3x3MatMult(T, dCt, dM);
+    mat3x3MatTransMult(M, dCt, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // M = Cd*T (Cd is a function of (vars, varsd) only, not Xpts, so it is
+    // not differentiated further)
+    mat3x3TransMatMult(Cd, dM, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // XdinvT = Xdinv*T
+    TacsScalar dXdinv[9];
+    mat3x3MatTransMult(dXdinvT, T, dXdinv);
+    mat3x3TransMatMult(Xdinv, dXdinvT, dTloc);
+    for (int k = 0; k < 9; k++) dT[k] += dTloc[k];
+
+    // Xdinv = inv3x3(Xdn_i): dXdn += -Xdinv^{T}*dXdinv*Xdinv^{T}
+    TacsScalar dXdn[9];
+    inv3x3Sens(Xdinv, dXdinv, dXdn);
+
+    // T = transform->computeTransform(Xxi, fn_i)
+    TacsScalar dXxi[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    TacsScalar dfnLocal[3] = {0.0, 0.0, 0.0};
+    transform->addTransformSens(Xxi, &fn[3 * i], dT, dXxi, dfnLocal);
+
+    // Xdn_i = assembleFrame(Xxi, fn_i): fold in the Xdinv-adjoint contribution
+    dXxi[0] += dXdn[0];
+    dXxi[1] += dXdn[1];
+    dXxi[2] += dXdn[3];
+    dXxi[3] += dXdn[4];
+    dXxi[4] += dXdn[6];
+    dXxi[5] += dXdn[7];
+
+    dfnLocal[0] += dXdn[2];
+    dfnLocal[1] += dXdn[5];
+    dfnLocal[2] += dXdn[8];
+
+    basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
+
+    dfn[3 * i] += dfnLocal[0];
+    dfn[3 * i + 1] += dfnLocal[1];
+    dfn[3 * i + 2] += dfnLocal[2];
   }
 }
 
