@@ -1579,8 +1579,8 @@ class TACSShellInplaneNonlinearModel {
 
   static inline void evalStrainSensDeriv(
       const TacsScalar scale, const TacsScalar dfde[], const TacsScalar u0x[],
-      const TacsScalar u1x[], const TacsScalar u0xd[], const TacsScalar u1xd[],
-      const TacsScalar dfded[], TacsScalar du0x[], TacsScalar du1x[],
+      const TacsScalar u1x[], const TacsScalar dfded[], const TacsScalar u0xd[],
+      const TacsScalar u1xd[], TacsScalar du0x[], TacsScalar du1x[],
       TacsScalar de0ty[], TacsScalar du0xd[], TacsScalar du1xd[],
       TacsScalar de0tyd[]) {
     // Evaluate the in-plane strains from the tying strain expressions
