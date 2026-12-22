@@ -1055,15 +1055,6 @@ void TACSShellElement<quadrature, basis, director, model>::addAdjResXptProduct(
     int elemIndex, double time, TacsScalar scale, const TacsScalar psi[],
     const TacsScalar Xpts[], const TacsScalar vars[], const TacsScalar dvars[],
     const TacsScalar ddvars[], TacsScalar fXptSens[]) {
-  // TACSQuaternionRotation has a structurally different drill-strain formula
-  // (evalDrillStrain here is the full C(q)-dependent bilinear form; and
-  // sensitivities haven't been implemented yet
-  if (typeid(director) == typeid(TACSQuaternionRotation)) {
-    TACSElement::addAdjResXptProduct(elemIndex, time, scale, psi, Xpts, vars,
-                                     dvars, ddvars, fXptSens);
-    return;
-  }
-
   // Compute the number of quadrature points
   const int nquad = quadrature::getNumQuadraturePoints();
 
@@ -1226,21 +1217,11 @@ void TACSShellElement<quadrature, basis, director, model>::addAdjResXptProduct(
     memset(dn0, 0, sizeof(dn0));
     memset(dT, 0, sizeof(dT));
 
-    // Chain 2 (primal-direction adjoint, seed = sd)
+    // Primal-direction adjoint, seed = sd
     TacsScalar du0x[9], du1x[9], de0ty[6];
     model::evalStrainSens(scale * detXd, sd, u0x, u1x, du0x, du1x, de0ty);
 
-    TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-        pt, Xpts, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x,
-        ddetXd_total * weight, dXxi, dn0, dfn, dT, dd_xpt);
-
-    // Tying-strain (primal-direction) contribution: accumulate the seed on
-    // the tying-point strain, closed after the loop
-    TacsScalar dgty[6];
-    mat3x3SymmTransformTransSens(XdinvT, de0ty, dgty);
-    basis::addInterpTyingStrainTranspose(pt, dgty, dety);
-
-    // Chain 1 (psi-direction adjoint, seed = s)
+    // Psi-direction adjoint, seed = s
     TacsScalar du0xd[9], du1xd[9], de0tyd[6];
     TacsScalar dfded_zero[9];
     memset(dfded_zero, 0, sizeof(dfded_zero));
@@ -1249,28 +1230,36 @@ void TACSShellElement<quadrature, basis, director, model>::addAdjResXptProduct(
                                u1xd, du0xd, du1xd, de0tyd, du0x_hess, du1x_hess,
                                de0ty_hess);
 
-    TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-        pt, Xpts, psi, fn, dd, Xxi, n0, T, XdinvT, XdinvzT, du0xd, du1xd, 0.0,
+    // Seed on XdinvT from the tying strain transform
+    // (e0ty = XdinvT^{T}*gty*XdinvT, e0tyd = XdinvT^{T}*gtyd*XdinvT)
+    TacsScalar dXdinvT[9];
+    memset(dXdinvT, 0, sizeof(dXdinvT));
+    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
+    TacsShellAddTyingStrainXdinvTSens(gtyd, de0tyd, XdinvT, dXdinvT);
+
+    TacsShellAddDispGradXptSens<vars_per_node, basis>(
+        pt, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x, dXdinvT,
+        ddetXd_total * weight, dXxi, dn0, dfn, dT, dd_xpt);
+
+    // Tying-strain (primal-direction) contribution: accumulate the seed on
+    // the tying-point strain, closed after the loop
+    TacsScalar dgty[6];
+    mat3x3SymmTransformTransSens(XdinvT, de0ty, dgty);
+    basis::addInterpTyingStrainTranspose(pt, dgty, dety);
+
+    TacsShellAddDispGradXptSens<vars_per_node, basis>(
+        pt, psi, fn, dd, Xxi, n0, T, XdinvT, XdinvzT, du0xd, du1xd, NULL, 0.0,
         dXxi, dn0, dfn, dT, dd_xpt_psi);
 
     TacsScalar dgtyd[6];
     mat3x3SymmTransformTransSens(XdinvT, de0tyd, dgtyd);
     basis::addInterpTyingStrainTranspose(pt, dgtyd, dety_psi);
 
-    // The Hessian-coupling term routes through the PRIMAL (vars,d) chain
-    // (it is the base point's own Xpts-dependence), accumulating into
-    // dd_xpt alongside chain 2
-    TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-        pt, Xpts, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x_hess,
-        du1x_hess, 0.0, dXxi, dn0, dfn, dT, dd_xpt);
-
-    // XdinvT-direction contribution from the tying-strain transform
-    // (e0ty = XdinvT^{T}*gty*XdinvT, e0tyd = XdinvT^{T}*gtyd*XdinvT)
-    TacsScalar dXdinvT[9];
-    memset(dXdinvT, 0, sizeof(dXdinvT));
-    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
-    TacsShellAddTyingStrainXdinvTSens(gtyd, de0tyd, XdinvT, dXdinvT);
-    TacsShellAddXdinvTTransformSens(Xxi, n0, T, XdinvT, dXdinvT, dT, dXxi, dn0);
+    // The Hessian-coupling term routes through the primal (vars, d) chain,
+    // since it is the base point's own Xpts-dependence
+    TacsShellAddDispGradXptSens<vars_per_node, basis>(
+        pt, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x_hess, du1x_hess,
+        NULL, 0.0, dXxi, dn0, dfn, dT, dd_xpt);
 
     // Fold the T-direction seed back onto Xxi/n0
     transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
@@ -1397,8 +1386,14 @@ void TACSShellElement<quadrature, basis, director, model>::
     memset(dT, 0, sizeof(dT));
     memset(dd, 0, dsize * sizeof(TacsScalar));
 
-    TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-        pt, Xpts, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x,
+    // Seed on XdinvT from the tying-strain transform
+    // (e0ty = XdinvT^{T}*gty*XdinvT)
+    TacsScalar dXdinvT[9];
+    memset(dXdinvT, 0, sizeof(dXdinvT));
+    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
+
+    TacsShellAddDispGradXptSens<vars_per_node, basis>(
+        pt, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x, dXdinvT,
         ddetXd_total, dXxi, dn0, dfn, dT, dd);
 
     // Tying-strain contribution: accumulate the seed on the tying-point
@@ -1410,13 +1405,6 @@ void TACSShellElement<quadrature, basis, director, model>::
     basis::addInterpTyingStrainTranspose(pt, dgty, dety);
     model::template addTyingStrainXptSens<vars_per_node, basis>(
         Xpts, fn, vars, d, dety, dfdXpts, dfn, dd);
-
-    // XdinvT-direction contribution from the tying-strain transform itself
-    // (e0ty = XdinvT^{T}*gty*XdinvT)
-    TacsScalar dXdinvT[9];
-    memset(dXdinvT, 0, sizeof(dXdinvT));
-    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
-    TacsShellAddXdinvTTransformSens(Xxi, n0, T, XdinvT, dXdinvT, dT, dXxi, dn0);
 
     // Add the contributions from the derivative of the director
     director::template addDirectorRefNormalSens<vars_per_node, offset,
@@ -1521,13 +1509,6 @@ void TACSShellElement<quadrature, basis, director, model>::
   dn0[0] = dXd[2];
   dn0[1] = dXd[5];
   dn0[2] = dXd[8];
-
-  // transform->addTransformSens is only needed for branches whose dT is
-  // nonzero (the strain-based branches above); safe to call unconditionally
-  // with a zeroed dT here since none of these geometry-only branches touch T
-  TacsScalar dT[9];
-  memset(dT, 0, sizeof(dT));
-  transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
 
   basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
   basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
@@ -2326,40 +2307,37 @@ void TACSShellElement<quadrature, basis, director, model>::
       memset(dn0, 0, sizeof(dn0));
       memset(dT, 0, sizeof(dT));
 
-      // ---- psi-direction chain (piece 1a, seed weighted by s_phi) ----
+      // ---- psi-direction chain (seed weighted by s_phi) ----
       TacsScalar du0x_psi[9], du1x_psi[9], de0tyd_psi[6];
       model::evalStrainSens(scale * detXd, s_phi, u0x, u1x, du0x_psi, du1x_psi,
                             de0tyd_psi);
 
-      TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-          pt, Xpts, psi, fn, dd_psi, Xxi, n0, T, XdinvT, XdinvzT, du0x_psi,
-          du1x_psi, ddetXd_total * weight, dXxi, dn0, dfn, dT, dd_xpt_psi);
+      // ---- phi-direction chain (seed weighted by s_psi) ----
+      TacsScalar du0x_phi[9], du1x_phi[9], de0tyd_phi[6];
+      model::evalStrainSens(scale * detXd, s_psi, u0x, u1x, du0x_phi, du1x_phi,
+                            de0tyd_phi);
+
+      // Seed on XdinvT from the tying-strain transform, from both chains
+      TacsScalar dXdinvT[9];
+      memset(dXdinvT, 0, sizeof(dXdinvT));
+      TacsShellAddTyingStrainXdinvTSens(gtyd_psi, de0tyd_psi, XdinvT, dXdinvT);
+      TacsShellAddTyingStrainXdinvTSens(gtyd_phi, de0tyd_phi, XdinvT, dXdinvT);
+
+      TacsShellAddDispGradXptSens<vars_per_node, basis>(
+          pt, psi, fn, dd_psi, Xxi, n0, T, XdinvT, XdinvzT, du0x_psi, du1x_psi,
+          dXdinvT, ddetXd_total * weight, dXxi, dn0, dfn, dT, dd_xpt_psi);
 
       TacsScalar dgtyd_psi[6];
       mat3x3SymmTransformTransSens(XdinvT, de0tyd_psi, dgtyd_psi);
       basis::addInterpTyingStrainTranspose(pt, dgtyd_psi, dety_psi);
 
-      // ---- phi-direction chain (piece 1a, seed weighted by s_psi) ----
-      TacsScalar du0x_phi[9], du1x_phi[9], de0tyd_phi[6];
-      model::evalStrainSens(scale * detXd, s_psi, u0x, u1x, du0x_phi, du1x_phi,
-                            de0tyd_phi);
-
-      TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-          pt, Xpts, phi, fn, dd_phi, Xxi, n0, T, XdinvT, XdinvzT, du0x_phi,
-          du1x_phi, 0.0, dXxi, dn0, dfn, dT, dd_xpt_phi);
+      TacsShellAddDispGradXptSens<vars_per_node, basis>(
+          pt, phi, fn, dd_phi, Xxi, n0, T, XdinvT, XdinvzT, du0x_phi, du1x_phi,
+          NULL, 0.0, dXxi, dn0, dfn, dT, dd_xpt_phi);
 
       TacsScalar dgtyd_phi[6];
       mat3x3SymmTransformTransSens(XdinvT, de0tyd_phi, dgtyd_phi);
       basis::addInterpTyingStrainTranspose(pt, dgtyd_phi, dety_phi);
-
-      // ---- Piece 6: XdinvT-direction correction, applied twice (no
-      // "chain 2" sub-block - neither e_psi nor e_phi is primal-e-shaped) ----
-      TacsScalar dXdinvT[9];
-      memset(dXdinvT, 0, sizeof(dXdinvT));
-      TacsShellAddTyingStrainXdinvTSens(gtyd_psi, de0tyd_psi, XdinvT, dXdinvT);
-      TacsShellAddTyingStrainXdinvTSens(gtyd_phi, de0tyd_phi, XdinvT, dXdinvT);
-      TacsShellAddXdinvTTransformSens(Xxi, n0, T, XdinvT, dXdinvT, dT, dXxi,
-                                      dn0);
 
       // Fold the T-direction seed back onto Xxi/n0
       transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
@@ -2490,10 +2468,6 @@ void TACSShellElement<quadrature, basis, director, model>::
       dn0[0] = dXd[2];
       dn0[1] = dXd[5];
       dn0[2] = dXd[8];
-
-      TacsScalar dT[9];
-      memset(dT, 0, sizeof(dT));
-      transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
 
       basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
       basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
