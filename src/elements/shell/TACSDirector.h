@@ -567,8 +567,7 @@ class TACSLinearizedRotation {
     dddot = qddot^{x} * t is linear in t with EXACTLY the same bilinear
     structure as d = q^{x} * t (just qddot in place of q), so this reduces
     exactly to the existing single-seed addDirectorRefNormalSens with ddvars
-    substituted for vars -- verified via complex-step in isolation (worst
-    relative error 0.0, machine-exact).
+    substituted for vars.
 
     @param vars The full variable vector
     @param dvars The first time derivative of the variables
@@ -1474,9 +1473,6 @@ class TACSQuadraticRotation {
 
     dt += M^{T}*dd = dd^{x}*qddot + 0.5*q^{x}*(qddot^{x}*dd)
                      + qdot^{x}*(qdot^{x}*dd) + 0.5*qddot^{x}*(q^{x}*dd)
-
-    Verified via complex-step in isolation (worst relative error ~5.5e-16,
-    machine precision).
 
     @param vars The full variable vector
     @param dvars The first time derivative of the variables
@@ -2685,9 +2681,6 @@ class TACSQuaternionRotation {
     (trivially) linear in t with M = Qddot, and
 
     dt += M^{T}*dd = Qddot^{T}*dd
-
-    Verified via complex-step in isolation (worst relative error 0.0,
-    machine-exact).
 
     @param vars The full variable vector
     @param dvars The first time derivative of the variables

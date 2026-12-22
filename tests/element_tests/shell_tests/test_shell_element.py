@@ -75,8 +75,8 @@ class ElementTest(unittest.TestCase):
             self.dh = 1e-30
             self.rtol = 1e-10
         else:
-            self.dh = 1e-5
-            self.rtol = 1e-2
+            self.dh = 1e-6
+            self.rtol = 1e-3
         self.dtype = TACS.dtype
 
         self.atol = np.clip(1e-5 * self.rtol, 1e-14, 1e-8)
@@ -91,10 +91,9 @@ class ElementTest(unittest.TestCase):
         # Set the variable arrays
         np.random.seed(30)  # Seed random numbers for deterministic/repeatable tests
         self.xpts = np.random.rand(3 * max_nodes).astype(self.dtype)
-        np.random.seed(30)  # Seed random numbers for deterministic/repeatable tests
         self.vars = np.random.rand(max_vars).astype(self.dtype)
-        self.dvars = self.vars.copy()
-        self.ddvars = self.vars.copy()
+        self.dvars = np.random.rand(max_vars).astype(self.dtype)
+        self.ddvars = np.random.rand(max_vars).astype(self.dtype)
 
         # Create the isotropic material
         rho = 2700.0
@@ -142,6 +141,16 @@ class ElementTest(unittest.TestCase):
             elements.Quad9NonlinearShellModRot,
             elements.Quad16NonlinearShellModRot,
             elements.Tri3NonlinearShellModRot,
+            elements.Quad4ShellModRot,
+            elements.Tri3ShellModRot,
+        ]
+
+        # The quaternion elements do not pass the residual test because of their Lagrange
+        # multiplier constraint, and their Jacobian is not exact, so they are only used in
+        # the sensitivity tests
+        self.quaternion_elements = [
+            elements.Quad4ShellQuaternion,
+            elements.Tri3ShellQuaternion,
         ]
 
         # The thermal elements will not pass the residual test since they are not derived
@@ -158,8 +167,35 @@ class ElementTest(unittest.TestCase):
             elements.Tri3NonlinearThermalShell,
         ]
 
-        # Create stiffness (need class)
-        self.con = constitutive.IsoShellConstitutive(self.props, t=1.0, tNum=0)
+        # Create stiffness, using an off-axis laminate with an offset so that the shear
+        # coupling, membrane-bending coupling and first mass moment are all nonzero
+        ply_props = constitutive.MaterialProperties(
+            rho=rho,
+            E1=54e3,
+            E2=18e3,
+            nu12=0.25,
+            G12=9e3,
+            G13=9e3,
+            G23=9e3,
+            Xt=2410.0,
+            Xc=1040.0,
+            Yt=73.0,
+            Yc=173.0,
+            S12=71.0,
+        )
+        ply = constitutive.OrthotropicPly(1.0, ply_props)
+        self.con = constitutive.SmearedCompositeShellConstitutive(
+            [ply, ply],
+            1.0,
+            np.deg2rad([0.0, 45.0]).astype(self.dtype),
+            np.array([0.4, 0.6], dtype=self.dtype),
+            thickness_dv_num=0,
+            ply_fraction_dv_nums=np.array([1, 2], dtype=np.intc),
+            t_offset=0.2,
+        )
+
+        # The laminate has no heat flux, so the thermal elements use an isotropic shell
+        self.iso_con = constitutive.IsoShellConstitutive(self.props, t=1.0, tNum=0)
 
         # Set matrix types
         self.matrix_types = [
@@ -170,6 +206,11 @@ class ElementTest(unittest.TestCase):
 
         # Seed random number generator in tacs for consistent test results
         elements.SeedRandomGenerator(0)
+
+    def make_element(self, element_handle, transform):
+        """Create an element, giving the thermal elements the isotropic shell because the laminate has no heat flux."""
+        con = self.iso_con if element_handle in self.thermal_elements else self.con
+        return element_handle(transform, con)
 
     def test_element_residual(self):
         # Here we have to overwrite the step size rtol,
@@ -209,7 +250,7 @@ class ElementTest(unittest.TestCase):
             with self.subTest(transform=transform):
                 for element_handle in self.elements:
                     with self.subTest(element=element_handle):
-                        element = element_handle(transform, self.con)
+                        element = self.make_element(element_handle, transform)
                         fail = elements.TestElementJacobian(
                             element,
                             self.elem_index,
@@ -235,9 +276,9 @@ class ElementTest(unittest.TestCase):
         # Loop through every combination of transform type and shell element class and test adjoint residual-dvsens product
         for transform in self.transforms:
             with self.subTest(transform=transform):
-                for element_handle in self.elements:
+                for element_handle in self.elements + self.quaternion_elements:
                     with self.subTest(element=element_handle):
-                        element = element_handle(transform, self.con)
+                        element = self.make_element(element_handle, transform)
                         dvs = element.getDesignVars(self.elem_index)
                         fail = elements.TestAdjResProduct(
                             element,
@@ -264,9 +305,9 @@ class ElementTest(unittest.TestCase):
         # Loop through every combination of transform type and shell element class and test adjoint residual-xptsens product
         for transform in self.transforms:
             with self.subTest(transform=transform):
-                for element_handle in self.elements:
+                for element_handle in self.elements + self.quaternion_elements:
                     with self.subTest(element=element_handle):
-                        element = element_handle(transform, self.con)
+                        element = self.make_element(element_handle, transform)
                         fail = elements.TestAdjResXptProduct(
                             element,
                             self.elem_index,
@@ -291,9 +332,9 @@ class ElementTest(unittest.TestCase):
         # Loop through every combination of transform type and shell element class and element matrix inner product sens
         for transform in self.transforms:
             with self.subTest(transform=transform):
-                for element_handle in self.elements:
+                for element_handle in self.elements + self.quaternion_elements:
                     with self.subTest(element=element_handle):
-                        element = element_handle(transform, self.con)
+                        element = self.make_element(element_handle, transform)
                         dvs = element.getDesignVars(self.elem_index)
                         for matrix_type in self.matrix_types:
                             with self.subTest(matrix_type=matrix_type):
@@ -321,7 +362,7 @@ class ElementTest(unittest.TestCase):
         # Loop through every combination of transform type and shell element class and element matrix inner product sens
         for transform in self.transforms:
             with self.subTest(transform=transform):
-                for element_handle in self.elements:
+                for element_handle in self.elements + self.quaternion_elements:
                     with self.subTest(element=element_handle):
                         if element_handle not in self.thermal_elements:
                             element = element_handle(transform, self.con)
@@ -352,7 +393,7 @@ class ElementTest(unittest.TestCase):
         # Loop through every combination of model and basis class and test element matrix inner product sens
         for transform in self.transforms:
             with self.subTest(transform=transform):
-                for element_handle in self.elements:
+                for element_handle in self.elements + self.quaternion_elements:
                     with self.subTest(element=element_handle):
                         if element_handle not in self.thermal_elements:
                             element = element_handle(transform, self.con)
@@ -390,7 +431,7 @@ class ElementTest(unittest.TestCase):
             with self.subTest(transform=transform):
                 for element_handle in self.elements:
                     with self.subTest(element=element_handle):
-                        element = element_handle(transform, self.con)
+                        element = element_handle(transform, self.iso_con)
                         num_nodes = element.getNumNodes()
                         vars_per_node = element.getVarsPerNode()
                         xpts = self.xpts[: 3 * num_nodes].reshape(-1, 3)
