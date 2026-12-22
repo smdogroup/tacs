@@ -54,6 +54,30 @@ static inline void evalPlateStrain(const TacsScalar Ut[], const TacsScalar Ux[],
   e[8] = 0.0;
 }
 
+/*
+  Add the transpose of the strain-displacement relationship: given the
+  derivative of a scalar w.r.t. the plate strain (sens), accumulate
+  scale*(de/dUt)^{T}*sens and scale*(de/dUx)^{T}*sens into dfdUt/dfdUx.
+*/
+static inline void addPlateStrainSens(const TacsScalar scale,
+                                      const TacsScalar sens[],
+                                      TacsScalar dfdUt[], TacsScalar dfdUx[]) {
+  dfdUx[0] += scale * sens[0];  // exx = u,x
+  dfdUx[3] += scale * sens[1];  // eyy = v,y
+  dfdUx[1] += scale * sens[2];  // exy = u,y + v,x
+  dfdUx[2] += scale * sens[2];
+
+  dfdUx[8] += scale * sens[3];  // kxx = roty,x
+  dfdUx[7] -= scale * sens[4];  // kyy = -rotx,y
+  dfdUx[9] += scale * sens[5];  // kxy = roty,y - rotx,x
+  dfdUx[6] -= scale * sens[5];
+
+  dfdUx[5] += scale * sens[6];  // eyz = w,y - rotx
+  dfdUt[9] -= scale * sens[6];
+  dfdUx[4] += scale * sens[7];  // exz = w,x + roty
+  dfdUt[12] += scale * sens[7];
+}
+
 TACSPlateModel::TACSPlateModel(TACSShellConstitutive *_con) {
   con = _con;
   con->incref();
@@ -354,7 +378,19 @@ void TACSPlateModel::addPointQuantityDVSens(
     int elemIndex, const int quantityType, const double time, TacsScalar scale,
     int n, const double pt[], const TacsScalar X[], const TacsScalar Xd[],
     const TacsScalar Ut[], const TacsScalar Ux[], const TacsScalar dfdq[],
-    int dvLen, TacsScalar dfdx[]) {}
+    int dvLen, TacsScalar dfdx[]) {
+  if (quantityType == TACS_FAILURE_INDEX) {
+    TacsScalar e[9];
+    evalPlateStrain(Ut, Ux, e);
+    con->addFailureDVSens(elemIndex, scale * dfdq[0], pt, X, e, dvLen, dfdx);
+  } else if (quantityType == TACS_ELEMENT_DENSITY) {
+    con->addDensityDVSens(elemIndex, scale * dfdq[0], pt, X, dvLen, dfdx);
+  } else if (quantityType == TACS_STRAIN_ENERGY_DENSITY) {
+    TacsScalar e[9];
+    evalPlateStrain(Ut, Ux, e);
+    con->addStressDVSens(elemIndex, scale * dfdq[0], pt, X, e, e, dvLen, dfdx);
+  }
+}
 
 /*
   Evaluate the derivatives of the point-wise quantity of interest
@@ -365,7 +401,43 @@ void TACSPlateModel::evalPointQuantitySens(
     const double pt[], const TacsScalar X[], const TacsScalar Xd[],
     const TacsScalar Ut[], const TacsScalar Ux[], const TacsScalar dfdq[],
     TacsScalar dfdX[], TacsScalar dfdXd[], TacsScalar dfdUt[],
-    TacsScalar dfdUx[]) {}
+    TacsScalar dfdUx[]) {
+  // Zero all of the outputs: the element scales and accumulates every
+  // entry regardless of the quantity type
+  dfdX[0] = dfdX[1] = dfdX[2] = 0.0;
+  for (int i = 0; i < 6; i++) {
+    dfdXd[i] = 0.0;
+  }
+  for (int i = 0; i < 3 * 5; i++) {
+    dfdUt[i] = 0.0;
+  }
+  for (int i = 0; i < 2 * 5; i++) {
+    dfdUx[i] = 0.0;
+  }
+
+  if (quantityType == TACS_FAILURE_INDEX ||
+      quantityType == TACS_STRAIN_ENERGY_DENSITY) {
+    TacsScalar e[9];
+    evalPlateStrain(Ut, Ux, e);
+
+    // Compute the derivative of the quantity w.r.t. the plate strain
+    TacsScalar sens[9];
+    if (quantityType == TACS_FAILURE_INDEX) {
+      con->evalFailureStrainSens(elemIndex, pt, X, e, sens);
+    } else {
+      // d(e^{T} C e)/de = 2 s
+      TacsScalar s[9];
+      con->evalStress(elemIndex, pt, X, e, s);
+      for (int i = 0; i < 9; i++) {
+        sens[i] = 2.0 * s[i];
+      }
+    }
+
+    // Apply the transpose of the strain-displacement relationship in
+    // evalPlateStrain()
+    addPlateStrainSens(dfdq[0], sens, dfdUt, dfdUx);
+  }
+}
 
 /*
   Get the data for visualization at a given point

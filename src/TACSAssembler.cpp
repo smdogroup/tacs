@@ -247,6 +247,15 @@ TACSAssembler::~TACSAssembler() {
   if (extDistIndices) {
     extDistIndices->decref();
   }
+  if (designNodeMap) {
+    designNodeMap->decref();
+  }
+  if (designExtDist) {
+    designExtDist->decref();
+  }
+  if (designDepNodes) {
+    designDepNodes->decref();
+  }
 
   // Free the reordering if it has been used
   if (newNodeIndices) {

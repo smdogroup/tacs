@@ -609,6 +609,8 @@ TACSOrthotropicPly::TACSOrthotropicPly(TacsScalar _plyThickness,
   Cuntze_IFF3_ksWeight = 100.0;
 }
 
+TACSOrthotropicPly::~TACSOrthotropicPly() { properties->decref(); }
+
 const char *TACSOrthotropicPly::name = "TACSOrthotropicPly";
 
 /*

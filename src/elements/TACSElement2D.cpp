@@ -202,7 +202,7 @@ void TACSElement2D::addJacobian(int elemIndex, double time, TacsScalar alpha,
     // Evaluate the weak form of the model
     TacsScalar DUt[3 * MAX_VARS_PER_NODE], DUx[2 * MAX_VARS_PER_NODE];
     TacsScalar Jac[25 * MAX_VARS_PER_NODE * MAX_VARS_PER_NODE];
-    model->evalWeakMatrix(TACS_JACOBIAN_MATRIX, elemIndex, n, time, pt, X, Xd,
+    model->evalWeakMatrix(TACS_JACOBIAN_MATRIX, elemIndex, time, n, pt, X, Xd,
                           Ut, Ux, DUt, DUx, Jac);
 
     // Add the contributions to the residual

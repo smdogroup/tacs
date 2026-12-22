@@ -273,7 +273,7 @@ TACSBladeStiffenedShellConstitutive::~TACSBladeStiffenedShellConstitutive() {
   delete[] this->panelPlyFailStrainSens;
   this->panelPlyFailStrainSens = nullptr;
 
-  for (int ii = 0; ii < this->numStiffenerPlies; ii++) {
+  for (int ii = 0; ii < 2 * this->numStiffenerPlies; ii++) {
     delete[] this->stiffenerPlyFailStrainSens[ii];
     this->stiffenerPlyFailStrainSens[ii] = nullptr;
   }
