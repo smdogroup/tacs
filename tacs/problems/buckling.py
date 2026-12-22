@@ -137,8 +137,7 @@ class BucklingProblem(TACSProblem):
 
         if self.isNonlinear:
             raise self._TACSError(
-                "BucklingProblem performs a linear buckling analysis about the undeformed state, "
-                "so it does not support nonlinear elements."
+                "BucklingProblem does not support nonlinear elements."
             )
 
         self._initializeFunctionList()
