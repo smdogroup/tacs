@@ -6,6 +6,7 @@
 #include "TACSDirector.h"
 #include "TACSElementAlgebra.h"
 #include "TACSElementVerification.h"
+#include "TACSShellConstitutive.h"
 #include "TACSShellElementTransform.h"
 
 inline void TacsShellAssembleFrame(const TacsScalar Xxi[], const TacsScalar n[],
