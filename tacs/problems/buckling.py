@@ -135,6 +135,12 @@ class BucklingProblem(TACSProblem):
             self, assembler, comm, options, outputViewer, meshLoader, isNonlinear
         )
 
+        if self.isNonlinear:
+            raise self._TACSError(
+                "BucklingProblem performs a linear buckling analysis about the undeformed state, "
+                "so it does not support nonlinear elements."
+            )
+
         self._initializeFunctionList()
 
         # Create problem-specific variables
