@@ -1368,8 +1368,14 @@ void TACSShellElement<quadrature, basis, director, model>::
     memset(dT, 0, sizeof(dT));
     memset(dd, 0, dsize * sizeof(TacsScalar));
 
-    TacsShellComputeDispGradXptSens<vars_per_node, basis>(
-        pt, Xpts, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x,
+    // Seed on XdinvT from the tying-strain transform
+    // (e0ty = XdinvT^{T}*gty*XdinvT)
+    TacsScalar dXdinvT[9];
+    memset(dXdinvT, 0, sizeof(dXdinvT));
+    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
+
+    TacsShellAddDispGradXptSens<vars_per_node, basis>(
+        pt, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x, dXdinvT,
         ddetXd_total, dXxi, dn0, dfn, dT, dd);
 
     // Tying-strain contribution: accumulate the seed on the tying-point
@@ -1381,13 +1387,6 @@ void TACSShellElement<quadrature, basis, director, model>::
     basis::addInterpTyingStrainTranspose(pt, dgty, dety);
     model::template addTyingStrainXptSens<vars_per_node, basis>(
         Xpts, fn, vars, d, dety, dfdXpts, dfn, dd);
-
-    // XdinvT-direction contribution from the tying-strain transform itself
-    // (e0ty = XdinvT^{T}*gty*XdinvT)
-    TacsScalar dXdinvT[9];
-    memset(dXdinvT, 0, sizeof(dXdinvT));
-    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
-    TacsShellAddXdinvTTransformSens(Xxi, n0, T, XdinvT, dXdinvT, dT, dXxi, dn0);
 
     // Add the contributions from the derivative of the director
     director::template addDirectorRefNormalSens<vars_per_node, offset,
@@ -1492,13 +1491,6 @@ void TACSShellElement<quadrature, basis, director, model>::
   dn0[0] = dXd[2];
   dn0[1] = dXd[5];
   dn0[2] = dXd[8];
-
-  // transform->addTransformSens is only needed for branches whose dT is
-  // nonzero (the strain-based branches above); safe to call unconditionally
-  // with a zeroed dT here since none of these geometry-only branches touch T
-  TacsScalar dT[9];
-  memset(dT, 0, sizeof(dT));
-  transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
 
   basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
   basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
