@@ -90,7 +90,7 @@ class TACSMeshLoader : public TACSObject {
 
   // Get the node numbers in the Assembler object from the file number
   // -----------------------------------------------------------------
-  void getAssemblerNodeNums(TACSAssembler *assembler, int num_nodes,
+  void getAssemblerNodeNums(TACSAssembler *assembler, int num_orig_nodes,
                             int *node_nums, int *num_new_nodes,
                             int **new_nodes);
 
