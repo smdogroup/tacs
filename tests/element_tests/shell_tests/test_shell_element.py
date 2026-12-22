@@ -405,7 +405,7 @@ class ElementTest(unittest.TestCase):
         # test the point quantity output node coordinate sensitivities
         for transform in self.transforms:
             with self.subTest(transform=transform):
-                for element_handle in self.elements:
+                for element_handle in self.elements + self.quaternion_elements:
                     with self.subTest(element=element_handle):
                         if element_handle not in self.thermal_elements:
                             element = element_handle(transform, self.con)
