@@ -1577,16 +1577,6 @@ class TACSShellInplaneNonlinearModel {
     du1x[8] = 0.0;
   }
 
-  // NOTE: the parameter order here (scale, dfde, u0x, u1x, dfded, u0xd,
-  // u1xd, ...) is deliberately kept identical to
-  // TACSShellNonlinearModel::evalStrainSensDeriv's order -- both existing
-  // call sites (TACSShellElement.h's getMatType Deriv path and
-  // addAdjResXptProduct's Hessian-coupling term) pass arguments positionally
-  // in that canonical order, so a mismatched declaration here would
-  // silently bind `dfded` to `u0xd`'s slot (and so on), corrupting the
-  // result for exactly this model class. (This previously *was* declared
-  // with u0xd/u1xd/dfded swapped relative to the canonical order -- a
-  // latent bug, since fixed.)
   static inline void evalStrainSensDeriv(
       const TacsScalar scale, const TacsScalar dfde[], const TacsScalar u0x[],
       const TacsScalar u1x[], const TacsScalar dfded[], const TacsScalar u0xd[],
