@@ -2785,7 +2785,12 @@ cdef class FH5Loader:
         cdef char *dataname = NULL
         if datafile is not None:
             dataname = convert_to_chars(datafile)
-        self.ptr.loadData(filename, dataname)
+        fail = self.ptr.loadData(filename, dataname)
+        if fail:
+            raise ValueError(
+                f"FH5Loader: could not load '{fname}': the file is missing, "
+                "truncated, not a TACS f5 file or has no element connectivity"
+            )
         return
 
     def getNumComponents(self):
@@ -2818,6 +2823,8 @@ cdef class FH5Loader:
         cdef int *_ptr
         cdef int *_conn
         self.ptr.getConnectivity(&num_elems, &_comps, &_ltypes, &_ptr, &_conn)
+        if num_elems < 0 or _ptr == NULL or _conn == NULL:
+            raise ValueError("FH5Loader: no connectivity loaded; call loadData first")
 
         cdef np.ndarray ptr = np.zeros(num_elems+1, dtype=np.intc)
         cdef np.ndarray conn = np.zeros(_ptr[num_elems], dtype=np.intc)
@@ -2848,6 +2855,8 @@ cdef class FH5Loader:
         cdef float *data = NULL
 
         self.ptr.getContinuousData(NULL, &_var_names, &dim1, &dim2, &data)
+        if data == NULL:
+            raise ValueError("FH5Loader: the file contains no continuous data")
         var_names = _var_names
 
         fdata = inplace_array_2d(np.NPY_FLOAT, dim1, dim2, <void*>data,
@@ -2869,6 +2878,8 @@ cdef class FH5Loader:
         cdef float *data = NULL
 
         self.ptr.getElementData(NULL, &_var_names, &dim1, &dim2, &data)
+        if data == NULL:
+            raise ValueError("FH5Loader: the file contains no element data")
         var_names = _var_names
 
         fdata = inplace_array_2d(np.NPY_FLOAT, dim1, dim2, <void*>data,
@@ -2892,10 +2903,14 @@ cdef class FH5Loader:
 
         # Get the dimension of the continuous data
         self.ptr.getContinuousData(NULL, NULL, &num_nodes, NULL, NULL)
+        if num_nodes < 0:
+            raise ValueError("FH5Loader: the file contains no continuous data")
         data = np.zeros(num_nodes, dtype=np.single)
 
         # Get the index of the values
         self.ptr.getElementData(NULL, &_var_names, NULL, NULL, NULL)
+        if _var_names == NULL:
+            raise ValueError("FH5Loader: the file contains no element data")
         var_names = _var_names
         var_list = convert_bytes_to_str(var_names).split(',')
         if name in var_list:
