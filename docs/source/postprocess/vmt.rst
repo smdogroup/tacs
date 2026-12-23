@@ -6,57 +6,48 @@ Shear, Moment and Torque Diagrams
 Command-line usage
 ------------------
 
-.. program-output:: python -m tacs.postprocess.vmt --help
+.. program-output:: python -m tacs.postprocess --help
 
 API Reference
 -------------
 
-.. autofunction:: tacs.postprocess.vmt.computeVMTFromF5
+.. autofunction:: tacs.postprocess.computeVMTFromF5
 
-.. autofunction:: tacs.postprocess.vmt.computeVMT
+.. autofunction:: tacs.postprocess.computeVMT
 
-.. autofunction:: tacs.postprocess.vmt.deduceElasticAxis
+.. autofunction:: tacs.postprocess.deduceVMTAxis
 
-.. autoclass:: tacs.postprocess.vmt.VMTResult
+.. autoclass:: tacs.postprocess.VMTResult
   :members:
 
-.. autofunction:: tacs.postprocess.vmt.plotVMT
+.. autofunction:: tacs.postprocess.plotVMT
 
-.. autofunction:: tacs.postprocess.vmt.scaleVMTResult
+.. autofunction:: tacs.postprocess.scaleVMTResult
 
-.. autofunction:: tacs.postprocess.vmt.writeVMTCsv
+.. autofunction:: tacs.postprocess.writeVMTCsv
 
 Several load cases and envelopes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. autofunction:: tacs.postprocess.vmt.computeVMTCases
+.. autofunction:: tacs.postprocess.computeVMTCases
 
-.. autofunction:: tacs.postprocess.vmt.computeEnvelope
+.. autofunction:: tacs.postprocess.computeEnvelope
 
-.. autoclass:: tacs.postprocess.vmt.VMTEnvelope
+.. autoclass:: tacs.postprocess.VMTEnvelope
   :members:
 
-.. autofunction:: tacs.postprocess.vmt.plotVMTEnvelope
+.. autofunction:: tacs.postprocess.plotVMTReport
 
-.. autofunction:: tacs.postprocess.vmt.plotVMTReport
-
-.. autofunction:: tacs.postprocess.vmt.writeVMTEnvelopeCsv
+.. autofunction:: tacs.postprocess.writeVMTEnvelopeCsv
 
 Reading f5 files
 ^^^^^^^^^^^^^^^^
 
-.. autofunction:: tacs.postprocess.vmt.loadF5
+.. autofunction:: tacs.postprocess.loadF5
 
-.. autoclass:: tacs.postprocess.vmt.F5Data
+.. autoclass:: tacs.postprocess.F5Data
   :members:
 
-.. autofunction:: tacs.postprocess.vmt.nodalLoads
+.. autofunction:: tacs.postprocess.selectComponents
 
-.. autofunction:: tacs.postprocess.vmt.selectComponents
-
-.. autofunction:: tacs.postprocess.vmt.listComponents
-
-.. autofunction:: tacs.postprocess.vmt.buildSilhouette
-
-.. autoclass:: tacs.postprocess.vmt.Silhouette
-  :members:
+.. autofunction:: tacs.postprocess.listComponents

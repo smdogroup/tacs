@@ -1,9 +1,10 @@
 """
-Round-trip tests for tacs.postprocess.vmt on f5 files written by pyTACS.
+Round-trip tests for tacs.postprocess on f5 files written by pyTACS.
 
 The beam model gives exact cantilever values, the clamped plate exercises
 shell elements, pressure loads and reactions, and the coarse wingbox
-exercises component filtering, RBE3/CONM2 handling, plotting and the CLI.
+exercises component filtering, RBE3/CONM2 handling, the deduced axis,
+plotting and the command-line interface.
 """
 
 import os
@@ -17,17 +18,18 @@ from mpi4py import MPI
 
 from tacs import constitutive, elements, pytacs
 from tacs.postprocess import (
-    buildSilhouette,
     computeEnvelope,
     computeVMTCases,
     computeVMTFromF5,
     listComponents,
     loadF5,
-    nodalLoads,
     plotVMT,
+    scaleVMTResult,
     selectComponents,
 )
-from tacs.postprocess.vmt import main
+from tacs.postprocess.__main__ import main
+from tacs.postprocess.f5 import _nodalLoads
+from tacs.postprocess.plotting import _buildSilhouette
 
 try:
     import matplotlib
@@ -43,6 +45,11 @@ plate_bdf = os.path.join(base_dir, "./input_files/plate.bdf")
 wingbox_bdf = os.path.join(base_dir, "./input_files/coarse_mdo_tutorial_wingbox.bdf")
 
 QUIET = {"printLevel": 0}
+BEAM_AXIS = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+PLATE_AXIS = [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0]]
+# The wingbox span runs along z and the inertial loads act along y
+WINGBOX_AXIS = [[4.0, 0.0, 0.0], [4.0, 0.0, 13.8]]
+WINGBOX_VERTICAL = (0.0, -1.0, 0.0)
 
 
 def solveAndWrite(problems, outputDir):
@@ -57,6 +64,13 @@ def solveAndWrite(problems, outputDir):
 
 def f5Path(outputDir, name):
     return os.path.join(outputDir, f"{name}_000.f5")
+
+
+def readCsv(fileName):
+    """Read the numeric table of a result CSV, skipping the metadata and header."""
+    with open(fileName) as fp:
+        numMeta = sum(1 for line in fp if line.startswith("#"))
+    return np.loadtxt(fileName, delimiter=",", comments="#", skiprows=numMeta + 1)
 
 
 def makePlateProblems(comm):
@@ -83,70 +97,86 @@ def makePlateProblems(comm):
 
 
 class TestBeamModelVMT(unittest.TestCase):
-    N_PROCS = 1
+    """Unit tip loads on a 1 m cantilever beam of Euler beam elements."""
 
-    def setUp(self):
-        # testflo runs each test method in its own process and never calls
-        # setUpClass, so the (cheap) solve is repeated per test
-        self.tmp = tempfile.TemporaryDirectory()
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
         fea_assembler = pytacs.pyTACS(beam_bdf, MPI.COMM_WORLD, options=QUIET)
         fea_assembler.initialize()
         problems = fea_assembler.createTACSProbsFromBDF()
-        solveAndWrite(problems.values(), self.tmp.name)
+        solveAndWrite(problems.values(), cls.tmp.name)
+        cls.tol = dict(rtol=1e-6, atol=1e-7)
 
-        self.axis = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
-        self.tol = dict(rtol=1e-6, atol=1e-7)
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
 
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_z_shear(self):
-        result = computeVMTFromF5(
-            f5Path(self.tmp.name, "z-shear"), self.axis, numStations=6
-        )
-        np.testing.assert_allclose(result.V, [-1.0] * 5 + [0.0], **self.tol)
-        np.testing.assert_allclose(result.M, [1.0, 0.8, 0.6, 0.4, 0.2, 0.0], **self.tol)
-        np.testing.assert_allclose(result.T, 0.0, **self.tol)
-        self.assertTrue(result.includeReactions)
-
-    def test_x_torsion(self):
-        result = computeVMTFromF5(
-            f5Path(self.tmp.name, "x-torsion"), self.axis, numStations=6
-        )
-        np.testing.assert_allclose(result.T, [1.0] * 5 + [0.0], **self.tol)
-        np.testing.assert_allclose(result.V, 0.0, **self.tol)
-        np.testing.assert_allclose(result.M, 0.0, **self.tol)
-
-    def test_y_shear_and_shear_dir_override(self):
-        fname = f5Path(self.tmp.name, "y-shear")
-        result = computeVMTFromF5(fname, self.axis, numStations=6)
-        np.testing.assert_allclose(result.V, 0.0, **self.tol)
-        np.testing.assert_allclose(result.M, 0.0, **self.tol)
-        np.testing.assert_allclose(result.T, 0.0, **self.tol)
-        np.testing.assert_allclose(result.force[0], [0.0, 1.0, 0.0], **self.tol)
-        result = computeVMTFromF5(
-            fname, self.axis, shearDir=(0.0, -1.0, 0.0), numStations=6
-        )
-        np.testing.assert_allclose(result.V, [-1.0] * 5 + [0.0], **self.tol)
-        np.testing.assert_allclose(result.M, [1.0, 0.8, 0.6, 0.4, 0.2, 0.0], **self.tol)
-
-    def test_x_axial(self):
-        result = computeVMTFromF5(
-            f5Path(self.tmp.name, "x-axial"), self.axis, numStations=6
-        )
-        np.testing.assert_allclose(result.V, 0.0, **self.tol)
-        np.testing.assert_allclose(result.M, 0.0, **self.tol)
-        np.testing.assert_allclose(result.T, 0.0, **self.tol)
-        np.testing.assert_allclose(result.force[0], [1.0, 0.0, 0.0], **self.tol)
+    def test_tip_loads(self):
+        """Each unit tip load shows up in exactly one local component."""
+        cantilever = [1.0, 0.8, 0.6, 0.4, 0.2, 0.0]
+        cases = {
+            # case: (verticalDir, V, M, T, axialForce, inPlaneShear, inPlaneMoment)
+            "z-shear": (None, [-1.0] * 5 + [0.0], cantilever, 0.0, 0.0, 0.0, 0.0),
+            "x-torsion": (None, 0.0, 0.0, [1.0] * 5 + [0.0], 0.0, 0.0, 0.0),
+            "y-shear": (
+                None,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                [-1.0] * 5 + [0.0],
+                [-v for v in cantilever],
+            ),
+            "y-shear-vertical": (
+                (0.0, -1.0, 0.0),
+                [-1.0] * 5 + [0.0],
+                cantilever,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ),
+            "x-axial": (None, 0.0, 0.0, 0.0, [1.0] * 5 + [0.0], 0.0, 0.0),
+        }
+        for case, expected in cases.items():
+            with self.subTest(case=case):
+                verticalDir = expected[0]
+                kwargs = {} if verticalDir is None else {"verticalDir": verticalDir}
+                result = computeVMTFromF5(
+                    f5Path(self.tmp.name, case.replace("-vertical", "")),
+                    BEAM_AXIS,
+                    numStations=6,
+                    **kwargs,
+                )
+                got = (
+                    result.V,
+                    result.M,
+                    result.T,
+                    result.axialForce,
+                    result.inPlaneShear,
+                    result.inPlaneMoment,
+                )
+                for name, value, want in zip(
+                    ("V", "M", "T", "axialForce", "inPlaneShear", "inPlaneMoment"),
+                    got,
+                    expected[1:],
+                    strict=True,
+                ):
+                    np.testing.assert_allclose(value, want, err_msg=name, **self.tol)
+                self.assertTrue(result.includeReactions)
+                self.assertEqual(result.elemMask.sum(), result.elemMask.size)
 
     def test_reactions_and_equilibrium(self):
+        """Reactions are excluded at the root cut and cancel inboard of it."""
         fname = f5Path(self.tmp.name, "z-shear")
-        withR = computeVMTFromF5(fname, self.axis, numStations=6, includeReactions=True)
+        withR = computeVMTFromF5(fname, BEAM_AXIS, numStations=6, includeReactions=True)
         without = computeVMTFromF5(
-            fname, self.axis, numStations=6, includeReactions=False
+            fname, BEAM_AXIS, numStations=6, includeReactions=False
         )
         np.testing.assert_allclose(withR.V, without.V, **self.tol)
         np.testing.assert_allclose(withR.M, without.M, **self.tol)
+        self.assertFalse(without.includeReactions)
         extended = computeVMTFromF5(
             fname, [[-0.5, 0.0, 0.0], [1.0, 0.0, 0.0]], numStations=4
         )
@@ -156,35 +186,38 @@ class TestBeamModelVMT(unittest.TestCase):
         np.testing.assert_allclose(extended.V[1:], [-1.0, -1.0, 0.0], **self.tol)
 
     def test_line_elements_in_silhouette(self):
+        data = loadF5(f5Path(self.tmp.name, "z-shear"))
+        result = computeVMTFromF5(data, BEAM_AXIS, numStations=6)
+        silhouette = _buildSilhouette(result, data)
+        self.assertEqual(silhouette.lines.shape[0], data.numElements)
+        self.assertEqual(silhouette.quads.shape[0], 0)
         if matplotlib is None:
             self.skipTest("matplotlib not installed")
-        data = loadF5(f5Path(self.tmp.name, "z-shear"))
-        result = computeVMTFromF5(data, self.axis, numStations=6)
         fig, axes = plotVMT(result, data)
         self.assertEqual(len(axes), 4)
         plt.close(fig)
 
 
 class TestPlateVMT(unittest.TestCase):
-    N_PROCS = 1
+    """A 1 m square plate clamped on all four edges, point and pressure loads."""
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
         _, problems = makePlateProblems(MPI.COMM_WORLD)
-        solveAndWrite(problems, self.tmp.name)
+        solveAndWrite(problems, cls.tmp.name)
+        cls.tol = dict(rtol=1e-5, atol=1e-1)
 
-        self.axis = [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0]]
-        self.tol = dict(rtol=1e-5, atol=1e-1)
-
-    def tearDown(self):
-        self.tmp.cleanup()
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
 
     def test_point_load(self):
         # The plate is clamped on all four edges, so reactions act outboard of
         # every station; sum the applied loads only to get a hand-checkable result
         result = computeVMTFromF5(
             f5Path(self.tmp.name, "point_load"),
-            self.axis,
+            PLATE_AXIS,
             numStations=11,
             includeReactions=False,
         )
@@ -199,7 +232,7 @@ class TestPlateVMT(unittest.TestCase):
     def test_pressure(self):
         result = computeVMTFromF5(
             f5Path(self.tmp.name, "pressure"),
-            self.axis,
+            PLATE_AXIS,
             numStations=11,
             includeReactions=False,
         )
@@ -214,30 +247,37 @@ class TestPlateVMT(unittest.TestCase):
         np.testing.assert_allclose(result.T, 0.0, atol=1e-1)
 
     def test_reactions_close_equilibrium(self):
+        """With the supports inboard of the root cut, the root loads vanish."""
         axis = [[-0.25, 0.5, 0.0], [1.25, 0.5, 0.0]]
         for name, rootShear in (("point_load", -1e4), ("pressure", -81000.0)):
-            fname = f5Path(self.tmp.name, name)
-            withR = computeVMTFromF5(fname, axis, numStations=4, includeReactions=True)
-            np.testing.assert_allclose(
-                [withR.V[0], withR.M[0], withR.T[0]], 0.0, atol=1e-1
-            )
-            without = computeVMTFromF5(
-                fname, axis, numStations=4, includeReactions=False
-            )
-            np.testing.assert_allclose(without.V[0], rootShear, **self.tol)
+            with self.subTest(case=name):
+                fname = f5Path(self.tmp.name, name)
+                withR = computeVMTFromF5(
+                    fname, axis, numStations=4, includeReactions=True
+                )
+                np.testing.assert_allclose(
+                    [withR.V[0], withR.M[0], withR.T[0]], 0.0, atol=1e-1
+                )
+                without = computeVMTFromF5(
+                    fname, axis, numStations=4, includeReactions=False
+                )
+                np.testing.assert_allclose(without.V[0], rootShear, **self.tol)
 
     def test_component_filter(self):
         data = loadF5(f5Path(self.tmp.name, "point_load"))
         names = [name for name, _ in listComponents(data)]
         self.assertTrue(names)
-        full = computeVMTFromF5(data, self.axis, numStations=11)
-        filtered = computeVMTFromF5(data, self.axis, numStations=11, components=names)
+        full = computeVMTFromF5(data, PLATE_AXIS, numStations=11)
+        filtered = computeVMTFromF5(data, PLATE_AXIS, numStations=11, components=names)
         np.testing.assert_allclose(filtered.V, full.V)
+        np.testing.assert_array_equal(filtered.elemMask, full.elemMask)
         with self.assertRaises(ValueError):
-            computeVMTFromF5(data, self.axis, components=["NOPE"])
+            computeVMTFromF5(data, PLATE_AXIS, components=["NOPE"])
 
 
 class TestPlateVMTParallel(unittest.TestCase):
+    """The f5 file of a two-process solve gives the same diagrams."""
+
     N_PROCS = 2
 
     def test_partition_invariance(self):
@@ -252,7 +292,7 @@ class TestPlateVMTParallel(unittest.TestCase):
             try:
                 result = computeVMTFromF5(
                     f5Path(tmpName, "point_load"),
-                    [[0.0, 0.5, 0.0], [1.0, 0.5, 0.0]],
+                    PLATE_AXIS,
                     numStations=11,
                     includeReactions=False,
                 )
@@ -274,10 +314,11 @@ class TestPlateVMTParallel(unittest.TestCase):
 
 
 class TestWingboxVMT(unittest.TestCase):
-    N_PROCS = 1
+    """The coarse MDO tutorial wingbox under 2.5 g pull-up and -1 g push-over."""
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             fea_assembler = pytacs.pyTACS(wingbox_bdf, MPI.COMM_WORLD, options=QUIET)
@@ -286,46 +327,43 @@ class TestWingboxVMT(unittest.TestCase):
         pullup.addInertialLoad([0.0, -9.81 * 2.5, 0.0])
         pushover = fea_assembler.createStaticProblem("pushover")
         pushover.addInertialLoad([0.0, 9.81, 0.0])
-        solveAndWrite([pullup, pushover], self.tmp.name)
-        self.f5 = f5Path(self.tmp.name, "grav")
-        self.f5Pushover = f5Path(self.tmp.name, "pushover")
-        self.data = loadF5(self.f5)
+        solveAndWrite([pullup, pushover], cls.tmp.name)
+        cls.f5 = f5Path(cls.tmp.name, "grav")
+        cls.f5Pushover = f5Path(cls.tmp.name, "pushover")
+        cls.data = loadF5(cls.f5)
+        cls.result = computeVMTFromF5(
+            cls.data, WINGBOX_AXIS, verticalDir=WINGBOX_VERTICAL, numStations=20
+        )
 
-        # Span runs along z, the load acts in -y
-        self.axis = [[4.0, 0.0, 0.0], [4.0, 0.0, 13.8]]
-        self.shearDir = (0.0, -1.0, 0.0)
-
-    def tearDown(self):
-        self.tmp.cleanup()
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
 
     def test_root_shear_matches_total_load(self):
-        result = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
-        self.assertTrue(np.all(np.isfinite(result.V)))
-        self.assertTrue(np.all(np.isfinite(result.M)))
-        self.assertTrue(np.all(np.isfinite(result.T)))
-        F, _, _ = nodalLoads(self.data, includeReactions=False)
+        result = self.result
+        for key in ("V", "M", "T", "localForce", "localMoment"):
+            self.assertTrue(np.all(np.isfinite(getattr(result, key))), key)
+        F, _, _ = _nodalLoads(self.data, includeReactions=False)
         np.testing.assert_allclose(result.V[0], -F[:, 1].sum(), rtol=1e-6)
         np.testing.assert_allclose(result.V[-1], 0.0)
+        np.testing.assert_allclose(result.verticalDir, WINGBOX_VERTICAL)
         extended = computeVMTFromF5(
             self.data,
             [[4.0, 0.0, -1.0], [4.0, 0.0, 13.8]],
-            shearDir=self.shearDir,
+            verticalDir=WINGBOX_VERTICAL,
             numStations=5,
         )
         np.testing.assert_allclose(extended.V[0], 0.0, atol=1e-6 * abs(result.V[0]))
 
     def test_deduced_axis(self):
+        """The deduced axis runs root to tip at mid chord and mid depth."""
+        spanDir = (0.0, 0.0, 1.0)
         result = computeVMTFromF5(
-            self.data, shearDir=self.shearDir, spanDir=(0.0, 0.0, 1.0), numStations=20
-        )
-        explicit = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
+            self.data, verticalDir=WINGBOX_VERTICAL, spanDir=spanDir, numStations=20
         )
         # The root shear does not depend on the axis, the torque does
-        np.testing.assert_allclose(result.V[0], explicit.V[0], rtol=1e-10)
-        self.assertNotAlmostEqual(result.T[0], explicit.T[0])
+        np.testing.assert_allclose(result.V[0], self.result.V[0], rtol=1e-10)
+        self.assertNotAlmostEqual(result.T[0], self.result.T[0])
         # One vertex per station, stations exactly at the vertices
         self.assertEqual(result.axisPoints.shape, (20, 3))
         arc = np.concatenate(
@@ -341,12 +379,12 @@ class TestWingboxVMT(unittest.TestCase):
         np.testing.assert_allclose(result.axisPoints[-1], [8.175, 0.0, 13.8], atol=1e-3)
         np.testing.assert_allclose(result.axisPoints[:, 1], 0.0, atol=1e-3)
         self.assertTrue(np.all(np.diff(result.axisPoints[:, 2]) > 0.0))
-        # The shear axis x span axis points along -x, so a fraction of 0.0
-        # follows the trailing spar and 1.0 the leading spar
+        # The vertical direction crossed with the span points along -x, so a
+        # fraction of 0.0 follows the trailing spar and 1.0 the leading spar
         rear = computeVMTFromF5(
             self.data,
-            shearDir=self.shearDir,
-            spanDir=(0.0, 0.0, 1.0),
+            verticalDir=WINGBOX_VERTICAL,
+            spanDir=spanDir,
             chordFraction=0.0,
             numStations=20,
         )
@@ -354,8 +392,8 @@ class TestWingboxVMT(unittest.TestCase):
         # The envelope of several cases works on the shared deduced axis
         results = computeVMTCases(
             [self.f5, self.f5Pushover],
-            shearDir=self.shearDir,
-            spanDir=(0.0, 0.0, 1.0),
+            verticalDir=WINGBOX_VERTICAL,
+            spanDir=spanDir,
             numStations=20,
         )
         env = computeEnvelope(results)
@@ -365,21 +403,32 @@ class TestWingboxVMT(unittest.TestCase):
     def test_component_globs_and_rbe(self):
         names = listComponents(self.data)
         self.assertGreaterEqual(len(names), 90)
-        full = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
         # Every structural node of this coarse box lies on a skin, so restrict
         # to the upper skin only: the lower-skin nodes are then excluded and
         # the outboard load must strictly decrease
-        upper = computeVMTFromF5(
-            self.data,
-            self.axis,
-            shearDir=self.shearDir,
-            numStations=20,
-            components=["WING_U_SKIN*"],
-        )
-        self.assertLess(abs(upper.V[0]), 0.9 * abs(full.V[0]))
-        self.assertGreater(abs(upper.V[0]), 0.1 * abs(full.V[0]))
+        cases = {
+            # selection: (what it must match)
+            "WING_U_SKIN*": "glob",
+            "wing_u_skin": "substring",
+            "U_SKIN": "substring",
+        }
+        for selection, rule in cases.items():
+            with self.subTest(selection=selection, rule=rule):
+                upper = computeVMTFromF5(
+                    self.data,
+                    WINGBOX_AXIS,
+                    verticalDir=WINGBOX_VERTICAL,
+                    numStations=20,
+                    components=[selection],
+                )
+                self.assertLess(abs(upper.V[0]), 0.9 * abs(self.result.V[0]))
+                self.assertGreater(abs(upper.V[0]), 0.1 * abs(self.result.V[0]))
+                self.assertTrue(
+                    all(
+                        "U_SKIN" in self.data.componentNames[c]
+                        for c in np.unique(self.data.comps[upper.elemMask])
+                    )
+                )
         # Whether the RBE3 / CONM2 pair of this model reaches the f5 file
         # depends on the pyTACS version; when it does, its trailing
         # Lagrange-multiplier node must be excluded from the load sum
@@ -394,11 +443,8 @@ class TestWingboxVMT(unittest.TestCase):
 
     @unittest.skipIf(matplotlib is None, "matplotlib not installed")
     def test_plot(self):
-        result = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
         png = os.path.join(self.tmp.name, "vmt.png")
-        fig, axes = plotVMT(result, self.data, shearDir=self.shearDir, fileName=png)
+        fig, axes = plotVMT(self.result, self.data, fileName=png)
         try:
             self.assertEqual(len(axes), 4)
             self.assertTrue(os.path.getsize(png) > 0)
@@ -413,28 +459,22 @@ class TestWingboxVMT(unittest.TestCase):
 
     @unittest.skipIf(matplotlib is None, "matplotlib not installed")
     def test_plot_units_and_scale(self):
-        result = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
-        silhouette = buildSilhouette(self.data, result, self.shearDir)
-        fig, axes = plotVMT(
-            result,
-            silhouette=silhouette,
-            shearDir=self.shearDir,
-            forceUnit="N",
-            lengthUnit="m",
-            forceScale=1e-3,
-            lengthScale=1e3,
-        )
+        """A scaled result is drawn, mesh included, in its own units."""
+        scaled = scaleVMTResult(self.result, forceScale=1e-3, lengthScale=1e3)
+        fig, axes = plotVMT(scaled, self.data, forceUnit="kN", lengthUnit="mm")
         try:
             axPlan, axV, axM, axT = axes
-            self.assertTrue(axV.get_ylabel().endswith("[N]"))
-            self.assertTrue(axM.get_ylabel().endswith("[N·m]"))
-            self.assertTrue(axT.get_xlabel().endswith("[m]"))
-            self.assertAlmostEqual(axV.get_xlim()[1], 1e3 * result.axisLength)
-            np.testing.assert_allclose(axV.get_lines()[-1].get_ydata(), 1e-3 * result.V)
-            np.testing.assert_allclose(axM.get_lines()[-1].get_ydata(), result.M)
-            np.testing.assert_allclose(axM.get_lines()[-1].get_xdata(), 1e3 * result.s)
+            self.assertTrue(axV.get_ylabel().endswith("[kN]"))
+            self.assertTrue(axM.get_ylabel().endswith("[kN·mm]"))
+            self.assertTrue(axT.get_xlabel().endswith("[mm]"))
+            self.assertAlmostEqual(axV.get_xlim()[1], 1e3 * self.result.axisLength)
+            np.testing.assert_allclose(
+                axV.get_lines()[-1].get_ydata(), 1e-3 * self.result.V
+            )
+            np.testing.assert_allclose(axM.get_lines()[-1].get_ydata(), self.result.M)
+            np.testing.assert_allclose(
+                axM.get_lines()[-1].get_xdata(), 1e3 * self.result.s
+            )
             # The planform silhouette is drawn in the scaled length unit
             polys = [
                 c
@@ -442,7 +482,7 @@ class TestWingboxVMT(unittest.TestCase):
                 if c.__class__.__name__ == "PolyCollection"
             ]
             drawn = np.concatenate([p.vertices for c in polys for p in c.get_paths()])
-            expected = silhouette.quads.reshape(-1, 2)
+            expected = _buildSilhouette(self.result, self.data).quads.reshape(-1, 2)
             self.assertAlmostEqual(
                 np.ptp(drawn[:, 0]), 1e3 * np.ptp(expected[:, 0]), places=3
             )
@@ -452,43 +492,30 @@ class TestWingboxVMT(unittest.TestCase):
     def test_cases_and_envelope(self):
         results = computeVMTCases(
             [self.f5, self.f5Pushover],
-            self.axis,
-            shearDir=self.shearDir,
+            WINGBOX_AXIS,
+            verticalDir=WINGBOX_VERTICAL,
             numStations=20,
         )
         self.assertEqual(list(results), ["grav_000", "pushover_000"])
-        single = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
-        np.testing.assert_allclose(results["grav_000"].V, single.V)
+        np.testing.assert_allclose(results["grav_000"].V, self.result.V)
         # A -1 g case is exactly -0.4 times the 2.5 g case (linear analysis)
         np.testing.assert_allclose(
-            results["pushover_000"].V, -0.4 * single.V, rtol=1e-5, atol=1e-2
+            results["pushover_000"].V, -0.4 * self.result.V, rtol=1e-5, atol=1e-2
         )
         env = computeEnvelope(results)
-        np.testing.assert_allclose(env.Vmax, single.V)
-        np.testing.assert_allclose(env.Vmin, -0.4 * single.V, rtol=1e-5, atol=1e-2)
+        np.testing.assert_allclose(env.Vmax, self.result.V)
+        np.testing.assert_allclose(env.Vmin, -0.4 * self.result.V, rtol=1e-5, atol=1e-2)
         self.assertEqual(list(env.VmaxCase[:-1]), ["grav_000"] * 19)
+
+    def _cliArgs(self, *files, axis=True):
+        argv = [*files, "--vertical-dir", "0", "-1", "0"]
+        if axis:
+            argv += ["--axis", "4", "0", "0", "4", "0", "13.8"]
+        return argv
 
     def test_cli_multiple_cases(self):
         csv = os.path.join(self.tmp.name, "multi.csv")
-        argv = [
-            self.f5,
-            self.f5Pushover,
-            "--axis",
-            "4",
-            "0",
-            "0",
-            "4",
-            "0",
-            "13.8",
-            "--shear-dir",
-            "0",
-            "-1",
-            "0",
-            "--csv",
-            csv,
-        ]
+        argv = self._cliArgs(self.f5, self.f5Pushover) + ["--csv", csv]
         if matplotlib is not None:
             pdf = os.path.join(self.tmp.name, "report.pdf")
             argv += ["--output", pdf]
@@ -497,16 +524,8 @@ class TestWingboxVMT(unittest.TestCase):
             self.assertTrue(
                 os.path.getsize(os.path.join(self.tmp.name, f"multi_{suffix}.csv")) > 0
             )
-        table = np.loadtxt(
-            os.path.join(self.tmp.name, "multi_grav_000.csv"),
-            delimiter=",",
-            comments="#",
-            skiprows=8,
-        )
-        single = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
-        np.testing.assert_allclose(table[:, 1], single.V)
+        table = readCsv(os.path.join(self.tmp.name, "multi_grav_000.csv"))
+        np.testing.assert_allclose(table[:, 1], self.result.V)
         if matplotlib is not None:
             with open(pdf, "rb") as fp:
                 content = fp.read()
@@ -521,32 +540,14 @@ class TestWingboxVMT(unittest.TestCase):
 
     def test_cli(self):
         csv = os.path.join(self.tmp.name, "vmt.csv")
-        argv = [
-            self.f5,
-            "--axis",
-            "4",
-            "0",
-            "0",
-            "4",
-            "0",
-            "13.8",
-            "--shear-dir",
-            "0",
-            "-1",
-            "0",
-            "--csv",
-            csv,
-        ]
-        noOutput = argv[:-2]
+        noOutput = self._cliArgs(self.f5)
+        argv = noOutput + ["--csv", csv]
         if matplotlib is not None:
             png = os.path.join(self.tmp.name, "cli.png")
             argv += ["--output", png]
         self.assertEqual(main(argv), 0)
-        table = np.loadtxt(csv, delimiter=",", comments="#", skiprows=8)
-        result = computeVMTFromF5(
-            self.data, self.axis, shearDir=self.shearDir, numStations=20
-        )
-        np.testing.assert_allclose(table[:, 1], result.V)
+        table = readCsv(csv)
+        np.testing.assert_allclose(table[:, 1], self.result.V)
         if matplotlib is not None:
             self.assertTrue(os.path.getsize(png) > 0)
             unitsPng = os.path.join(self.tmp.name, "units.png")
@@ -567,37 +568,23 @@ class TestWingboxVMT(unittest.TestCase):
         # Scale factors must be positive; argparse rejects them before any work
         for flag in ("--force-scale", "--length-scale"):
             for bad in ("0", "-2", "nan", "abc"):
-                with self.assertRaises(SystemExit):
-                    main(noOutput + [flag, bad])
+                with self.subTest(flag=flag, bad=bad):
+                    with self.assertRaises(SystemExit):
+                        main(noOutput + [flag, bad])
         self.assertEqual(
-            main(
-                [
-                    os.path.join(self.tmp.name, "missing.f5"),
-                    "--axis",
-                    "0",
-                    "0",
-                    "0",
-                    "1",
-                    "0",
-                    "0",
-                ]
-            ),
-            2,
+            main(self._cliArgs(os.path.join(self.tmp.name, "missing.f5"))), 2
         )
         junk = os.path.join(self.tmp.name, "junk.f5")
         with open(junk, "wb") as fp:
             fp.write(b"\x07" * 100)
-        self.assertEqual(main([junk, "--axis", "0", "0", "0", "1", "0", "0"]), 2)
+        self.assertEqual(main(self._cliArgs(junk)), 2)
         self.assertEqual(main([self.f5, "--axis", "0", "0", "0"]), 2)
+        # Only the first file's components are listed
+        self.assertEqual(main([self.f5, "--list-components"]), 0)
 
     def test_cli_deduced_axis(self):
         csv = os.path.join(self.tmp.name, "deduced.csv")
-        argv = [
-            self.f5,
-            "--shear-dir",
-            "0",
-            "-1",
-            "0",
+        argv = self._cliArgs(self.f5, axis=False) + [
             "--span-dir",
             "0",
             "0",
@@ -609,29 +596,30 @@ class TestWingboxVMT(unittest.TestCase):
         ]
         self.assertEqual(main(argv), 0)
         with open(csv) as fp:
-            lines = fp.read().splitlines()
-        meta = [line for line in lines if line.startswith("#")]
+            meta = [line for line in fp.read().splitlines() if line.startswith("#")]
         self.assertIn("# chordFraction=0.25", meta)
         self.assertIn("# spanDir=[0.0, 0.0, 1.0]", meta)
-        table = np.loadtxt(csv, delimiter=",", comments="#", skiprows=len(meta) + 1)
+        table = readCsv(csv)
         result = computeVMTFromF5(
             self.data,
-            shearDir=self.shearDir,
+            verticalDir=WINGBOX_VERTICAL,
             spanDir=(0.0, 0.0, 1.0),
             chordFraction=0.25,
             numStations=20,
         )
         np.testing.assert_allclose(table[:, 1], result.V)
         np.testing.assert_allclose(table[:, 3], result.T)
-        np.testing.assert_allclose(table[:, 10:13], result.stationPoints)
-        # A span direction parallel to the shear direction is a user error
+        np.testing.assert_allclose(table[:, 13:16], result.stationPoints)
+        np.testing.assert_array_equal(table[:, 25], result.segment)
+        # A span direction parallel to the vertical direction is a user error
         self.assertEqual(
-            main([self.f5, "--shear-dir", "0", "-1", "0", "--span-dir", "0", "1", "0"]),
+            main(self._cliArgs(self.f5, axis=False) + ["--span-dir", "0", "1", "0"]),
             2,
         )
         for bad in ("nan", "abc"):
-            with self.assertRaises(SystemExit):
-                main([self.f5, "--chord-fraction", bad])
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit):
+                    main([self.f5, "--chord-fraction", bad])
 
 
 if __name__ == "__main__":

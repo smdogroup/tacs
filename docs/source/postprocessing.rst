@@ -365,51 +365,19 @@ Shear, Bending Moment and Torque Diagrams
 -----------------------------------------
 
 For wing-like structures the nodal loads and reactions stored in an f5 file can be reduced to shear (``V``),
-bending moment (``M``) and torque (``T``) diagrams along a user-defined, piecewise-linear beam axis with the
-:mod:`tacs.postprocess.vmt` module. The result is a single figure showing the planform silhouette with the beam
-axis highlighted above the three stacked diagrams. matplotlib is required for plotting and can be installed with
-``pip install tacs[postprocess]``.
+bending moment (``M``) and torque (``T``) diagrams along a piecewise-linear beam axis with the
+:mod:`tacs.postprocess` package, from Python or from the command line. Several f5 files of the same model are
+treated as load cases and also produce a min/max envelope. The f5 file must contain nodal coordinates and
+loads (``writeNodes`` and ``writeLoads``, both on by default); reactions (``writeReactions``) are included
+when present. matplotlib is required for plotting and can be installed with ``pip install tacs[postprocess]``.
 
 .. code-block:: bash
 
-   python -m tacs.postprocess.vmt solution_000.f5 --axis 0 0 0  0 10 0 --num-stations 30 --output vmt.pdf
+   python -m tacs.postprocess pullup_000.f5 pushover_000.f5 --axis 0 0 0  0 10 0 --vertical-dir 0 0 1 \
+       --num-stations 30 --output vmt_report.pdf --csv vmt.csv
 
-.. code-block:: python
-
-   from tacs.postprocess import computeVMTFromF5, loadF5, plotVMT
-
-   data = loadF5("solution_000.f5")
-   result = computeVMTFromF5(data, axisPts=[[0, 0, 0], [0, 10, 0]], numStations=30)
-   plotVMT(result, data, fileName="vmt.pdf")
-
-Without an axis, one is deduced from the mesh: the span direction (``--span-dir`` / ``spanDir``, default ``y``)
-and the shear direction fix the chord direction as their cross product, and at every station the axis passes
-through a fixed fraction of the local chord (``--chord-fraction`` / ``chordFraction``, default ``0.5``) at
-mid-depth, see :func:`tacs.postprocess.vmt.deduceElasticAxis`.
-
-.. code-block:: bash
-
-   python -m tacs.postprocess.vmt solution_000.f5 --span-dir 0 1 0 --chord-fraction 0.25 --output vmt.pdf
-
-Several f5 files of the same model are treated as load cases. They are evaluated on the same axis and stations,
-and a station-wise min/max envelope is produced. With a ``.pdf`` output the result is a multi-page report: the
-envelope first, then one page per load case.
-
-.. code-block:: bash
-
-   python -m tacs.postprocess.vmt pullup_000.f5 pushover_000.f5 gust_000.f5 --axis 0 0 0  0 10 0 \
-       --output vmt_report.pdf --csv vmt.csv
-
-.. code-block:: python
-
-   from tacs.postprocess import computeEnvelope, computeVMTCases, plotVMTReport
-
-   results = computeVMTCases(["pullup_000.f5", "pushover_000.f5"], axisPts=[[0, 0, 0], [0, 10, 0]])
-   envelope = computeEnvelope(results)
-   plotVMTReport(results, "vmt_report.pdf", data=data)
-
-The f5 file must contain nodal coordinates and loads (``writeNodes`` and ``writeLoads``, both on by default);
-reactions (``writeReactions``) are included when present.
+The sign convention, the deduction of an axis from the mesh and the full
+API are described in :doc:`postprocess/vmt`.
 
 .. toctree::
    :maxdepth: 1

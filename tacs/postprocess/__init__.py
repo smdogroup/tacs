@@ -7,47 +7,33 @@ cases, see :mod:`tacs.postprocess.vmt`. matplotlib is only imported when a
 plot is requested.
 """
 
+from .f5 import F5Data, listComponents, loadF5, selectComponents
+from .plotting import plotVMT, plotVMTReport
 from .vmt import (
-    F5Data,
-    Silhouette,
     VMTEnvelope,
     VMTResult,
-    buildSilhouette,
     computeEnvelope,
     computeVMT,
     computeVMTCases,
     computeVMTFromF5,
-    deduceElasticAxis,
-    listComponents,
-    loadF5,
-    nodalCoordinates,
-    nodalLoads,
-    plotVMT,
-    plotVMTEnvelope,
-    plotVMTReport,
+    deduceVMTAxis,
     scaleVMTResult,
-    selectComponents,
     writeVMTCsv,
     writeVMTEnvelopeCsv,
 )
 
 __all__ = [
     "F5Data",
-    "Silhouette",
     "VMTEnvelope",
     "VMTResult",
-    "buildSilhouette",
     "computeEnvelope",
     "computeVMT",
     "computeVMTCases",
     "computeVMTFromF5",
-    "deduceElasticAxis",
+    "deduceVMTAxis",
     "listComponents",
     "loadF5",
-    "nodalCoordinates",
-    "nodalLoads",
     "plotVMT",
-    "plotVMTEnvelope",
     "plotVMTReport",
     "scaleVMTResult",
     "selectComponents",
