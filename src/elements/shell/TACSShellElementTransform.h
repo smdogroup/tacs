@@ -39,9 +39,7 @@ class TACSShellNaturalTransform : public TACSShellTransform {
     t1[2] = Xxi[4];
 
     TacsScalar d = vec3Dot(n, t1);
-    t1[0] = t1[0] - d * n[0];
-    t1[0] = t1[0] - d * n[0];
-    t1[0] = t1[0] - d * n[0];
+    vec3Axpy(-d, n, t1);
 
     inv = 1.0 / sqrt(vec3Dot(t1, t1));
     vec3Scale(inv, t1);
