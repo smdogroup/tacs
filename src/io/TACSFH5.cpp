@@ -303,10 +303,21 @@ int TACSFH5File::openFile(const char *file_name) {
     // Open the file and make sure it opened properly
     rfp = fopen(file_name, "rb");
 
-    if (rfp) {
-      scanFH5File();
-      return 0;
+    if (!rfp) {
+      fprintf(stderr, "[%d] TACSFH5File: Error, cannot open file %s\n", rank,
+              file_name);
+      return 1;
     }
+
+    // Scan the file; a scan failure leaves the object without an open file
+    if (scanFH5File()) {
+      fprintf(stderr, "[%d] TACSFH5File: Error, %s is not a valid FH5 file\n",
+              rank, file_name);
+      fclose(rfp);
+      rfp = NULL;
+      return 1;
+    }
+    return 0;
   }
 
   return 1;
@@ -362,18 +373,33 @@ int TACSFH5File::scanFH5File() {
   rewind(rfp);
   size_t file_pos = 0;
 
-  // Read the header information
+  // Read the header information. Every length read from the file is checked
+  // against the file size before it is used to allocate memory, so a file
+  // that is not an FH5 file fails cleanly instead of crashing.
   num_comp = 0;
+  comp_names = NULL;
   if (fread(&num_comp, sizeof(int), 1, rfp) != 1) {
     fprintf(stderr, "FH5: Error reading header\n");
     return 1;
   }
+  if (num_comp < 0 || (size_t)num_comp > file_size) {
+    fprintf(stderr, "FH5: Error, invalid number of components %d\n", num_comp);
+    num_comp = 0;
+    return 1;
+  }
 
   comp_names = new char *[num_comp];
-  for (int k = 0; (k < num_comp) && !feof(rfp); k++) {
-    size_t slen = 0;
+  for (int k = 0; k < num_comp; k++) {
+    comp_names[k] = NULL;
+  }
+  for (int k = 0; k < num_comp; k++) {
+    int slen = 0;
     if (fread(&slen, sizeof(int), 1, rfp) != 1) {
       fprintf(stderr, "FH5: Error reading header\n");
+      return 1;
+    }
+    if (slen <= 0 || (size_t)slen > file_size - (size_t)ftell(rfp)) {
+      fprintf(stderr, "FH5: Error, invalid component name length %d\n", slen);
       return 1;
     }
 
@@ -383,6 +409,7 @@ int TACSFH5File::scanFH5File() {
       fprintf(stderr, "FH5: Error reading header\n");
       return 1;
     }
+    comp_names[k][len - 1] = '\0';
   }
   file_pos = ftell(rfp);
 
@@ -396,6 +423,13 @@ int TACSFH5File::scanFH5File() {
     int header[5] = {0, 0, 0, 0, 0};
     if (fread(header, sizeof(int), 5, rfp) != 5) {
       fprintf(stderr, "FH5: Error scanning header\n");
+      return 1;
+    }
+    size_t remaining = file_size - (size_t)ftell(rfp);
+    if (header[0] < FH5_INT || header[0] > FH5_FLOAT || header[1] < 0 ||
+        header[2] < 0 || header[3] <= 0 || (size_t)header[3] > remaining ||
+        header[4] <= 0 || (size_t)header[4] > remaining - header[3]) {
+      fprintf(stderr, "FH5: Error, invalid zone header\n");
       return 1;
     }
 
@@ -416,6 +450,7 @@ int TACSFH5File::scanFH5File() {
       fprintf(stderr, "FH5: Error reading group name\n");
       return 1;
     }
+    tip->zone_name[slen - 1] = '\0';
 
     // Record the type of data - one of the FH5DataNames
     tip->dtype = header[0];
@@ -429,17 +464,24 @@ int TACSFH5File::scanFH5File() {
       fprintf(stderr, "FH5: Error reading variable names\n");
       return 1;
     }
+    tip->var_names[slen - 1] = '\0';
 
-    // Record the file position
+    // Record the file position and check that the data fits in the file
     file_pos = ftell(rfp);
     tip->data_offset = file_pos;
+    size_t item_size = sizeof(double);
     if (tip->dtype == FH5_INT) {
-      file_pos += sizeof(int) * tip->dim1 * tip->dim2;
+      item_size = sizeof(int);
     } else if (tip->dtype == FH5_FLOAT) {
-      file_pos += sizeof(float) * tip->dim1 * tip->dim2;
-    } else {
-      file_pos += sizeof(double) * tip->dim1 * tip->dim2;
+      item_size = sizeof(float);
     }
+    size_t data_size = item_size * (size_t)tip->dim1 * (size_t)tip->dim2;
+    if (data_size > file_size - file_pos) {
+      fprintf(stderr, "FH5: Error, zone %s extends past the end of the file\n",
+              tip->zone_name);
+      return 1;
+    }
+    file_pos += data_size;
   }
 
   return 0;
@@ -556,6 +598,8 @@ int TACSFH5File::getZoneData(const char **zone_name, const char **var_names,
       *data = new int[len];
       if (fread(*data, sizeof(int), len, rfp) != len) {
         fprintf(stderr, "FH5: Error reading integer data\n");
+        delete[] (int *)*data;
+        *data = NULL;
         return 0;
       }
     }
@@ -567,6 +611,8 @@ int TACSFH5File::getZoneData(const char **zone_name, const char **var_names,
       *data = new float[len];
       if (fread(*data, sizeof(float), len, rfp) != len) {
         fprintf(stderr, "FH5: Error reading float data\n");
+        delete[] (float *)*data;
+        *data = NULL;
         return 0;
       }
     }
@@ -578,6 +624,8 @@ int TACSFH5File::getZoneData(const char **zone_name, const char **var_names,
       *data = new double[len];
       if (fread(*data, sizeof(double), len, rfp) != len) {
         fprintf(stderr, "FH5: Error reading double data\n");
+        delete[] (double *)*data;
+        *data = NULL;
         return 0;
       }
     }
