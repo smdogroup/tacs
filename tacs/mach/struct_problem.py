@@ -875,8 +875,10 @@ class StructProblem(BaseStructProblem):
                 dnom = self.temp0.dot(self.temp0)
                 damp = damp * (1.0 - self.temp0.dot(self.update) / dnom)
 
-                # Clip to a reasonable range
-                damp = np.clip(damp, dampLB, 1.0)
+                # Keep the factor real: once the coupled solve reaches round-off its
+                # imaginary part is noise that would corrupt complex-step derivatives.
+                # Then clip to a reasonable range.
+                damp = np.clip(np.real(damp), dampLB, 1.0)
             self.doDamp = True
 
         # Update State Variables
