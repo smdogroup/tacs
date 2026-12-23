@@ -6,7 +6,8 @@ pull-up, a -1 g push-over and a lateral gust, writes one f5 file per case
 and reduces the nodal loads to V, M and T along the quarter-chord line of the
 wing box. The box is unswept out to the planform break at z = 1.5 m and swept
 and tapered from there to the tip at z = 13.8 m, so the quarter-chord axis is
-a three-point piecewise-linear line. It produces ``wingbox_vmt.pdf``, a
+a three-point piecewise-linear line and the diagrams carry two rows at the
+break, one per adjoining segment. It produces ``wingbox_vmt.pdf``, a
 multi-page report with the envelope of all cases first and one page per
 case, plus one CSV per case and an envelope CSV. The model is in SI units
 (N, m); the report shows forces in kN and labels its axes accordingly, while

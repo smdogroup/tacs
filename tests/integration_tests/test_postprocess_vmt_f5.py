@@ -355,16 +355,43 @@ class TestWingboxVMT(unittest.TestCase):
         )
         np.testing.assert_allclose(extended.V[0], 0.0, atol=1e-6 * abs(result.V[0]))
 
+    def test_kinked_axis_rows(self):
+        """A kink at the side of body gives two rows with different frames."""
+        axis = [[2.625, 0.0, 0.0], [2.625, 0.0, 1.5], [8.175, 0.0, 13.8]]
+        result = computeVMTFromF5(
+            self.data, axis, verticalDir=WINGBOX_VERTICAL, numStations=20
+        )
+        self.assertEqual(result.s.shape, (22,))
+        kink = np.flatnonzero(result.segment == 1)[0]
+        self.assertEqual(result.segment[kink - 1], 0)
+        np.testing.assert_allclose(result.s[kink - 1], result.s[kink])
+        # The two rows cut the box with different planes and resolve the
+        # resultants in different frames; each row is self-consistent
+        self.assertGreater(
+            np.arccos(result.tangent[kink - 1] @ result.tangent[kink]), 0.3
+        )
+        self.assertNotAlmostEqual(result.T[kink - 1], result.T[kink])
+        for row in (kink - 1, kink):
+            np.testing.assert_allclose(
+                np.linalg.norm(result.localMoment[row]),
+                np.linalg.norm(result.moment[row]),
+            )
+            np.testing.assert_allclose(
+                np.linalg.norm(result.localForce[row]),
+                np.linalg.norm(result.force[row]),
+            )
+        # Away from the kink the shear force is continuous
+        np.testing.assert_allclose(result.V[kink - 1], result.V[kink], rtol=0.1)
+
     def test_deduced_axis(self):
         """The deduced axis runs root to tip at mid chord and mid depth."""
-        spanDir = (0.0, 0.0, 1.0)
         result = computeVMTFromF5(
-            self.data, verticalDir=WINGBOX_VERTICAL, spanDir=spanDir, numStations=20
+            self.data, verticalDir=WINGBOX_VERTICAL, numStations=20
         )
         # The root shear does not depend on the axis, the torque does
         np.testing.assert_allclose(result.V[0], self.result.V[0], rtol=1e-10)
         self.assertNotAlmostEqual(result.T[0], self.result.T[0])
-        # One vertex per station, stations exactly at the vertices
+        # One vertex per station and two rows at every interior vertex
         self.assertEqual(result.axisPoints.shape, (20, 3))
         arc = np.concatenate(
             [
@@ -372,29 +399,35 @@ class TestWingboxVMT(unittest.TestCase):
                 np.cumsum(np.linalg.norm(np.diff(result.axisPoints, axis=0), axis=1)),
             ]
         )
-        np.testing.assert_allclose(result.s, arc)
+        np.testing.assert_allclose(np.unique(result.s), arc)
+        self.assertEqual(result.s.shape, (38,))
+        # The span is deduced along z, pointing away from the clamped root.
         # Mid-chord of the unswept root section (spars at x = 1.25 and 4.0),
         # mid-chord of the tip (spars at x = 7.725 and 8.625), mid-depth y = 0
         np.testing.assert_allclose(result.axisPoints[0], [2.625, 0.0, 0.0], atol=1e-4)
         np.testing.assert_allclose(result.axisPoints[-1], [8.175, 0.0, 13.8], atol=1e-3)
         np.testing.assert_allclose(result.axisPoints[:, 1], 0.0, atol=1e-3)
         self.assertTrue(np.all(np.diff(result.axisPoints[:, 2]) > 0.0))
-        # The vertical direction crossed with the span points along -x, so a
-        # fraction of 0.0 follows the trailing spar and 1.0 the leading spar
-        rear = computeVMTFromF5(
+        # The chord fraction is measured from the leading (front, smaller x) spar
+        front = computeVMTFromF5(
             self.data,
             verticalDir=WINGBOX_VERTICAL,
-            spanDir=spanDir,
             chordFraction=0.0,
             numStations=20,
         )
-        np.testing.assert_allclose(rear.axisPoints[[0, -1], 0], [4.0, 8.625], atol=1e-3)
+        np.testing.assert_allclose(
+            front.axisPoints[[0, -1], 0], [1.25, 7.725], atol=1e-3
+        )
+        explicitSpan = computeVMTFromF5(
+            self.data,
+            verticalDir=WINGBOX_VERTICAL,
+            spanDir=(0.0, 0.0, 1.0),
+            numStations=20,
+        )
+        np.testing.assert_allclose(explicitSpan.axisPoints, result.axisPoints)
         # The envelope of several cases works on the shared deduced axis
         results = computeVMTCases(
-            [self.f5, self.f5Pushover],
-            verticalDir=WINGBOX_VERTICAL,
-            spanDir=spanDir,
-            numStations=20,
+            [self.f5, self.f5Pushover], verticalDir=WINGBOX_VERTICAL, numStations=20
         )
         env = computeEnvelope(results)
         np.testing.assert_allclose(env.axisPoints, result.axisPoints)
@@ -585,10 +618,6 @@ class TestWingboxVMT(unittest.TestCase):
     def test_cli_deduced_axis(self):
         csv = os.path.join(self.tmp.name, "deduced.csv")
         argv = self._cliArgs(self.f5, axis=False) + [
-            "--span-dir",
-            "0",
-            "0",
-            "1",
             "--chord-fraction",
             "0.25",
             "--csv",
@@ -603,7 +632,6 @@ class TestWingboxVMT(unittest.TestCase):
         result = computeVMTFromF5(
             self.data,
             verticalDir=WINGBOX_VERTICAL,
-            spanDir=(0.0, 0.0, 1.0),
             chordFraction=0.25,
             numStations=20,
         )
@@ -611,6 +639,20 @@ class TestWingboxVMT(unittest.TestCase):
         np.testing.assert_allclose(table[:, 3], result.T)
         np.testing.assert_allclose(table[:, 13:16], result.stationPoints)
         np.testing.assert_array_equal(table[:, 25], result.segment)
+        # The chord sense can be given explicitly; here it flips the fraction
+        flipped = os.path.join(self.tmp.name, "flipped.csv")
+        argv = self._cliArgs(self.f5, axis=False) + [
+            "--chord-fraction",
+            "0.75",
+            "--chord-dir",
+            "-1",
+            "0",
+            "0",
+            "--csv",
+            flipped,
+        ]
+        self.assertEqual(main(argv), 0)
+        np.testing.assert_allclose(readCsv(flipped)[:, 13:16], result.stationPoints)
         # A span direction parallel to the vertical direction is a user error
         self.assertEqual(
             main(self._cliArgs(self.f5, axis=False) + ["--span-dir", "0", "1", "0"]),

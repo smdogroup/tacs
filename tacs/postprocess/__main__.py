@@ -15,6 +15,8 @@ from .plotting import _importPyplot, plotVMT, plotVMTReport
 from .vmt import (
     _caseNames,
     _checkScale,
+    _deduceAxisForCase,
+    _loadCase,
     computeEnvelope,
     computeVMTCases,
     scaleVMTResult,
@@ -79,11 +81,11 @@ def buildParser():
         "--span-dir",
         type=float,
         nargs=3,
-        default=[0.0, 1.0, 0.0],
         metavar=("X", "Y", "Z"),
         help=(
             "span direction from root to tip used to deduce the beam axis when "
-            "--axis is not given (default: 0 1 0)"
+            "--axis is not given (default: the global axis with the largest "
+            "extent of the mesh, pointing away from the supports)"
         ),
     )
     parser.add_argument(
@@ -93,7 +95,18 @@ def buildParser():
         metavar="FRACTION",
         help=(
             "chordwise position of the deduced beam axis as a fraction of the "
-            "local chord; ignored with --axis (default 0.5)"
+            "local chord from the leading edge; ignored with --axis (default 0.5)"
+        ),
+    )
+    parser.add_argument(
+        "--chord-dir",
+        type=float,
+        nargs=3,
+        metavar=("X", "Y", "Z"),
+        help=(
+            "aft direction, leading to trailing edge, fixing which end of the "
+            "chord --chord-fraction counts from when the beam axis is deduced "
+            "(default: +x, or +y when the chord has no x component)"
         ),
     )
     parser.add_argument(
@@ -194,6 +207,42 @@ def _parseAxis(coords):
             "--axis expects a flat list of x y z triplets with at least two points"
         )
     return np.asarray(coords, dtype=np.float64).reshape(-1, 3)
+
+
+def _resolveAxis(data, components, args, meta):
+    """
+    Return the beam axis and stations: from ``--axis``, or deduced from the mesh.
+
+    A deduced axis is reported on stdout and in ``meta`` together with the
+    span direction that was used.
+    """
+    axisPts = _parseAxis(args.axis)
+    if axisPts is not None:
+        return axisPts, None
+    _, X, _, _, reactionMask, _, nodeMask = _loadCase(
+        data, components, False if args.no_reactions else None
+    )
+    axisPts, stations, spanDir = _deduceAxisForCase(
+        X,
+        nodeMask,
+        reactionMask,
+        args.vertical_dir,
+        {"stationMode": args.station_mode},
+        spanDir=args.span_dir,
+        chordFraction=args.chord_fraction,
+        chordDir=args.chord_dir,
+        numStations=args.num_stations,
+    )
+    meta["spanDir"] = spanDir.tolist()
+    meta["chordFraction"] = args.chord_fraction
+    if args.chord_dir is not None:
+        meta["chordDir"] = list(args.chord_dir)
+    meta["axisPoints"] = axisPts.tolist()
+    sys.stdout.write(
+        f"deduced beam axis along span direction {spanDir.tolist()} with vertices "
+        f"{np.array2string(axisPts, precision=4, separator=', ')}\n"
+    )
+    return axisPts, stations
 
 
 def _withSuffix(fileName, suffix):
@@ -302,11 +351,8 @@ def main(argv=None):
                 sys.stdout.write(f"{name}\t{count} elements\n")
             return 0
         components = _parseComponents(args.components)
-        axisPts = _parseAxis(args.axis)
         meta = {"verticalDir": list(args.vertical_dir), "components": components}
-        if axisPts is None:
-            meta["spanDir"] = list(args.span_dir)
-            meta["chordFraction"] = args.chord_fraction
+        axisPts, stations = _resolveAxis(data, components, args, meta)
 
         results = computeVMTCases(
             [data, *args.f5Files[1:]],
@@ -316,21 +362,13 @@ def main(argv=None):
             numStations=args.num_stations,
             components=components,
             includeReactions=False if args.no_reactions else None,
-            spanDir=args.span_dir,
-            chordFraction=args.chord_fraction,
+            stations=stations,
             stationMode=args.station_mode,
         )
         results = {
             name: scaleVMTResult(res, args.force_scale, args.length_scale)
             for name, res in results.items()
         }
-        first = next(iter(results.values()))
-        if axisPts is None:
-            meta["axisPoints"] = first.axisPoints.tolist()
-            sys.stdout.write(
-                "deduced beam axis with vertices "
-                f"{np.array2string(first.axisPoints, precision=4, separator=', ')}\n"
-            )
         envelope = computeEnvelope(results) if len(results) > 1 else None
 
         if args.csv:

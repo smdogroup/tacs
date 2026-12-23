@@ -376,7 +376,7 @@ when present. matplotlib is required for plotting and can be installed with ``pi
    python -m tacs.postprocess pullup_000.f5 pushover_000.f5 --axis 0 0 0  0 10 0 --vertical-dir 0 0 1 \
        --num-stations 30 --output vmt_report.pdf --csv vmt.csv
 
-The sign convention, the deduction of an axis from the mesh and the full
+The sign convention, the handling of kinks in the axis, the deduction of an axis from the mesh and the full
 API are described in :doc:`postprocess/vmt`.
 
 .. toctree::

@@ -46,13 +46,28 @@ cantilever along ``+x`` with an upward tip load ``P`` in ``+z`` gives
 force and a positive (hogging) bending moment. Choose ``verticalDir`` to
 point along the main load to get positive shear.
 
+Kinks
+^^^^^
+Where the axis changes direction, the local frame changes with it. Every
+interior vertex of the axis therefore produces two rows in the result at
+the same arc length: the same free body resolved once in the frame of the
+inboard segment and once in the frame of the outboard segment, whether or
+not a station was requested there. The step between the two rows is the
+change of reference frame, as at the side-of-body junction of a swept wing
+box. The result can hence have more rows than ``numStations``;
+``VMTResult.segment`` says which segment each row belongs to.
+
 Deduced beam axis
 ^^^^^^^^^^^^^^^^^
 When no axis is given, :func:`computeVMTFromF5` and :func:`computeVMTCases`
-deduce one from the nodal coordinates with :func:`deduceVMTAxis`: at every
-station the axis passes through a fixed fraction of the local chord at
-mid-depth of the section, with the chord direction fixed by the span and
-vertical directions.
+deduce one from the nodal coordinates with :func:`deduceVMTAxis`. The span
+direction is taken as the global axis with the largest extent of the nodes,
+ignoring the vertical direction, and the root is the end at which the
+support reactions act; both can be overridden with ``spanDir``. The axis
+passes through a fixed fraction of the local chord, measured from the
+leading edge, at mid-depth of the section. The leading edge is the end of
+the chord with the smaller global ``x`` coordinate unless ``chordDir`` says
+otherwise.
 
 Notes
 -----
@@ -136,10 +151,11 @@ class VMTResult:
     Attributes
     ----------
     s : numpy.ndarray
-        Arc length of every station along the beam axis, shape ``(N,)``.
+        Arc length of every row along the beam axis, shape ``(N,)``. Rows are
+        sorted by ``s``; each interior axis vertex contributes two rows at the
+        same ``s``, see the module documentation.
     segment : numpy.ndarray
-        Index of the axis segment every station lies on, shape ``(N,)``. A
-        station at a vertex lies on the outboard segment.
+        Index of the axis segment every row belongs to, shape ``(N,)``.
     localForce : numpy.ndarray
         Resultant force in the local frame, ``(N, 3)``: axial force
         ``F . tangent``, in-plane shear ``F . bendingAxis`` and the shear
@@ -381,28 +397,67 @@ def _localFrame(verticalDir, tangent, segmentIndex):
 # ---------------------------------------------------------------------------
 # Deduced beam axis
 # ---------------------------------------------------------------------------
+def _deduceSpanDir(X, verticalDir):
+    """Return the global axis with the largest node extent, ignoring the vertical."""
+    extent = np.ptp(X, axis=0)
+    extent[int(np.argmax(np.abs(verticalDir)))] = -1.0
+    spanDir = np.zeros(3)
+    spanDir[int(np.argmax(extent))] = 1.0
+    return spanDir
+
+
+def _orientChord(chordHat, chordDir=None):
+    """
+    Point the unit chord direction aft.
+
+    With ``chordDir`` given, the sense that has a positive component along it
+    is taken. Otherwise the chord points along +x, or +y if it has no x
+    component, or +z if it has neither, so that the leading edge is the end
+    with the smaller x coordinate (the aircraft convention).
+    """
+    if chordDir is not None:
+        aft = _checkDirection("chordDir", chordDir)
+        along = float(chordHat @ aft)
+        if abs(along) <= 1e-8 * np.linalg.norm(aft):
+            raise ValueError(
+                f"chordDir {aft.tolist()} is perpendicular to the chord direction "
+                f"{chordHat.tolist()} set by verticalDir and spanDir"
+            )
+        return -chordHat if along < 0.0 else chordHat
+    for k in range(3):
+        if abs(chordHat[k]) > 1e-8:
+            return -chordHat if chordHat[k] < 0.0 else chordHat
+    return chordHat
+
+
 def deduceVMTAxis(
     X,
     verticalDir=(0.0, 0.0, -1.0),
-    spanDir=(0.0, 1.0, 0.0),
+    spanDir=None,
     chordFraction=0.5,
+    chordDir=None,
     numStations=20,
     stationMode="endpoint",
     nodeMask=None,
+    rootMask=None,
 ):
     r"""
     Deduce a beam axis from the nodal coordinates of a wing-like structure.
 
     The chord direction is :math:`\hat{c} = \hat{v} \times \hat{\eta}` with
     :math:`\hat{v}` the vertical direction and :math:`\hat{\eta}` the span
-    direction (root to tip), so with the defaults the chord runs along
-    ``+x``. Stations are spread between the inboard-most and outboard-most
-    node along the span following ``numStations`` and ``stationMode``. At
-    every station the nodes within half a station spacing along the span
-    form the local section, and the axis vertex is placed at the station's
-    span coordinate, at ``chordFraction`` of the section's chordwise extent
-    measured from its :math:`-\hat{c}` end, and at the mid-point of the
-    section's extent along the vertical direction. A station bin without
+    direction (root to tip), oriented to point aft: along ``chordDir`` when
+    given, else along global ``+x``, or ``+y`` or ``+z`` when the chord has
+    no ``x`` component. The leading edge is hence the end of the chord with
+    the smaller ``x`` coordinate, the aircraft convention; a model whose span
+    runs along ``x`` needs ``chordDir`` when its flow does not run along
+    ``+y``. Stations are spread between the inboard-most and
+    outboard-most node along the span following ``numStations`` and
+    ``stationMode``. At every station the nodes within half a station spacing
+    along the span form the local section, and the axis vertex is placed at
+    the station's span coordinate, at ``chordFraction`` of the section's
+    chordwise extent measured from the leading edge, and at the mid-point of
+    the section's extent along the vertical direction. A station bin without
     any node is widened until it contains one, so coarse meshes work at the
     cost of a local averaging of the taper. The axis always extends to the
     root and tip of the structure, so in ``"midpoint"`` mode (or with a
@@ -414,19 +469,30 @@ def deduceVMTAxis(
         Nodal coordinates, shape ``(n, 3)``.
     verticalDir : array_like
         Vertical direction, default ``(0, 0, -1)``.
-    spanDir : array_like
-        Span direction from root to tip, default ``(0, 1, 0)``. Must not be
-        parallel to ``verticalDir``.
+    spanDir : array_like, optional
+        Span direction from root to tip. ``None`` (default) takes the global
+        axis along which the nodes have the largest extent, ignoring the
+        vertical direction, and points it away from the nodes in
+        ``rootMask``. Give it explicitly for very high sweep or when the
+        root cannot be told from the supports. Must not be parallel to
+        ``verticalDir``.
     chordFraction : float
-        Chordwise position of the axis as a fraction of the local chord,
-        default ``0.5``. Values outside ``[0, 1]`` extrapolate beyond the
-        modelled section.
+        Chordwise position of the axis as a fraction of the local chord from
+        the leading edge, default ``0.5``. Values outside ``[0, 1]``
+        extrapolate beyond the modelled section.
+    chordDir : array_like, optional
+        Aft direction, from the leading to the trailing edge, used only to
+        choose the sense of the chord. Default: see above.
     numStations : int
         Number of stations, default 20.
     stationMode : {"endpoint", "midpoint"}
         Station placement rule, see :func:`computeVMT`.
     nodeMask : array_like of bool, optional
         Only nodes where the mask is True define the axis.
+    rootMask : array_like of bool, optional
+        Nodes at the root of the structure, typically those carrying support
+        reactions. Used to orient a deduced ``spanDir``; ignored when
+        ``spanDir`` is given.
 
     Returns
     -------
@@ -436,6 +502,8 @@ def deduceVMTAxis(
         Arc length along ``axisPts`` of the station vertices, shape
         ``(numStations,)``. Pass both to :func:`computeVMT` to evaluate the
         loads exactly at the deduced vertices.
+    spanDir : numpy.ndarray
+        Unit span direction that was used.
 
     Raises
     ------
@@ -454,9 +522,25 @@ def deduceVMTAxis(
         raise ValueError(f"chordFraction must be finite, got {chordFraction!r}")
 
     vertHat = _checkDirection("verticalDir", verticalDir)
-    spanHat = _checkDirection("spanDir", spanDir)
-    chordDir = np.cross(vertHat, spanHat)
-    if np.linalg.norm(chordDir) <= 1e-8 * np.linalg.norm(vertHat) * np.linalg.norm(
+    if spanDir is None:
+        spanHat = _deduceSpanDir(X, vertHat)
+        if rootMask is not None:
+            rootMask = np.asarray(rootMask, dtype=bool)
+            if nodeMask is not None:
+                rootMask = rootMask[np.asarray(nodeMask, dtype=bool)]
+            if rootMask.shape != (X.shape[0],):
+                raise ValueError(
+                    f"rootMask must have shape ({X.shape[0]},), got {rootMask.shape}"
+                )
+            if rootMask.any():
+                eta = X @ spanHat
+                rootEta = eta[rootMask].mean()
+                if abs(rootEta - eta.max()) < abs(rootEta - eta.min()):
+                    spanHat = -spanHat
+    else:
+        spanHat = _checkDirection("spanDir", spanDir)
+    chordCross = np.cross(vertHat, spanHat)
+    if np.linalg.norm(chordCross) <= 1e-8 * np.linalg.norm(vertHat) * np.linalg.norm(
         spanHat
     ):
         raise ValueError(
@@ -464,10 +548,10 @@ def deduceVMTAxis(
             f"{vertHat.tolist()}; choose a span direction perpendicular to the "
             "vertical direction"
         )
-    # Orthonormal section frame: span, chord and depth (the vertical
-    # direction with its span component removed)
+    # Orthonormal section frame: span, chord (pointing aft) and depth (the
+    # vertical direction with its span component removed)
     spanHat = spanHat / np.linalg.norm(spanHat)
-    chordHat = chordDir / np.linalg.norm(chordDir)
+    chordHat = _orientChord(chordCross / np.linalg.norm(chordCross), chordDir)
     depthHat = np.cross(spanHat, chordHat)
 
     eta = X @ spanHat
@@ -509,7 +593,7 @@ def deduceVMTAxis(
         axisPts[i] = e * spanHat + c * chordHat + z * depthHat
 
     sAxis = _prepareAxis(axisPts)[4]
-    return axisPts, sAxis[stationIdx]
+    return axisPts, sAxis[stationIdx], spanHat
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +647,9 @@ def computeVMT(
     Returns
     -------
     VMTResult
-        One row per station.
+        One row per station, plus one extra row per interior axis vertex so
+        that every kink is evaluated with the frame of both adjoining
+        segments.
 
     Raises
     ------
@@ -588,18 +674,28 @@ def computeVMT(
     tol = stationTol * max(axisLength, float(np.abs(X).max()))
 
     rows = []
-    for s in stationS:
-        j = int(np.clip(np.searchsorted(sAxis, s, side="right") - 1, 0, numSeg - 1))
-        t = tangents[j]
-        xs = starts[j] + (s - sAxis[j]) * t
+    for j, (start, t) in enumerate(zip(starts, tangents, strict=True)):
         v, b = _localFrame(verticalDir, t, j)
         globalToLocal = np.array([t, b, v])
-        # Free body of every node projecting outboard of the station
-        outboard = nodeS > s + tol
-        Fk = F[outboard].sum(axis=0)
-        Mk = M[outboard].sum(axis=0)
-        Mk += np.cross(X[outboard] - xs, F[outboard]).sum(axis=0)
-        rows.append((s, j, globalToLocal @ Fk, globalToLocal @ Mk, Fk, Mk, xs, t, b, v))
+        s0, s1 = sAxis[j], sAxis[j + 1]
+        # Stations inside the segment. The segment ends are evaluated as well:
+        # always at a kink, and at the root and tip when a station lies there,
+        # so that every kink gets one row per adjoining segment
+        segmentS = list(stationS[(stationS > s0 + tol) & (stationS < s1 - tol)])
+        if j > 0 or np.any(np.abs(stationS - s0) <= tol):
+            segmentS.insert(0, s0)
+        if j < numSeg - 1 or np.any(np.abs(stationS - s1) <= tol):
+            segmentS.append(s1)
+        for s in segmentS:
+            xs = start + (s - s0) * t
+            # Free body of every node projecting outboard of the station
+            outboard = nodeS > s + tol
+            Fk = F[outboard].sum(axis=0)
+            Mk = M[outboard].sum(axis=0)
+            Mk += np.cross(X[outboard] - xs, F[outboard]).sum(axis=0)
+            rows.append(
+                (s, j, globalToLocal @ Fk, globalToLocal @ Mk, Fk, Mk, xs, t, b, v)
+            )
 
     columns = [np.array([row[k] for row in rows]) for k in range(10)]
     return VMTResult(
@@ -632,12 +728,13 @@ def _loadCase(source, components, includeReactions):
     return data, X, F, M, reactionMask, elemMask, nodeMask
 
 
-def _deduceAxisForCase(X, nodeMask, verticalDir, kwargs, **axisOptions):
-    """Deduce the axis of a loaded case and the stations at its vertices."""
+def _deduceAxisForCase(X, nodeMask, reactionMask, verticalDir, kwargs, **axisOptions):
+    """Deduce the axis of a loaded case; the supports mark the root."""
     return deduceVMTAxis(
         X,
         verticalDir=verticalDir,
         nodeMask=nodeMask,
+        rootMask=reactionMask,
         stationMode=kwargs.get("stationMode", "endpoint"),
         **axisOptions,
     )
@@ -650,8 +747,9 @@ def computeVMTFromF5(
     numStations=20,
     components=None,
     includeReactions=None,
-    spanDir=(0.0, 1.0, 0.0),
+    spanDir=None,
     chordFraction=0.5,
+    chordDir=None,
     **kwargs,
 ):
     """
@@ -675,7 +773,7 @@ def computeVMTFromF5(
     includeReactions : bool or None
         Whether to add support reactions: ``True`` requires them, ``False``
         ignores them and ``None`` (default) adds them when present.
-    spanDir, chordFraction
+    spanDir, chordFraction, chordDir
         Passed to :func:`deduceVMTAxis` when ``axisPts`` is ``None``.
     **kwargs
         Passed to :func:`computeVMT` (``stations``, ``stationMode``,
@@ -689,13 +787,15 @@ def computeVMTFromF5(
         source, components, includeReactions
     )
     if axisPts is None:
-        axisPts, stations = _deduceAxisForCase(
+        axisPts, stations, _ = _deduceAxisForCase(
             X,
             nodeMask,
+            reactionMask,
             verticalDir,
             kwargs,
             spanDir=spanDir,
             chordFraction=chordFraction,
+            chordDir=chordDir,
             numStations=numStations,
         )
         kwargs.setdefault("stations", stations)
@@ -743,8 +843,9 @@ def computeVMTCases(
     numStations=20,
     components=None,
     includeReactions=None,
-    spanDir=(0.0, 1.0, 0.0),
+    spanDir=None,
     chordFraction=0.5,
+    chordDir=None,
     **kwargs,
 ):
     """
@@ -763,7 +864,7 @@ def computeVMTCases(
     names : sequence of str, optional
         Case names; default to the file names without extension. Duplicates
         get a numeric suffix.
-    verticalDir, numStations, components, includeReactions, spanDir, chordFraction, **kwargs
+    verticalDir, numStations, components, includeReactions, spanDir, chordFraction, chordDir, **kwargs
         Passed to :func:`computeVMTFromF5`.
 
     Returns
@@ -776,17 +877,19 @@ def computeVMTCases(
         raise ValueError("at least one f5 source is required")
     names = _caseNames(sources, names)
     if axisPts is None:
-        data, X, _, _, _, _, nodeMask = _loadCase(
+        data, X, _, _, reactionMask, _, nodeMask = _loadCase(
             sources[0], components, includeReactions
         )
         sources[0] = data
-        axisPts, stations = _deduceAxisForCase(
+        axisPts, stations, _ = _deduceAxisForCase(
             X,
             nodeMask,
+            reactionMask,
             verticalDir,
             kwargs,
             spanDir=spanDir,
             chordFraction=chordFraction,
+            chordDir=chordDir,
             numStations=numStations,
         )
         kwargs.setdefault("stations", stations)
