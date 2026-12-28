@@ -952,8 +952,10 @@
                 <span class="n">dnom</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">temp0</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">temp0</span><span class="p">)</span>
                 <span class="n">damp</span> <span class="o">=</span> <span class="n">damp</span> <span class="o">*</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">temp0</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="p">)</span> <span class="o">/</span> <span class="n">dnom</span><span class="p">)</span>
 
-                <span class="c1"># Clip to a reasonable range</span>
-                <span class="n">damp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">damp</span><span class="p">,</span> <span class="n">dampLB</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+                <span class="c1"># Keep the factor real: once the coupled solve reaches round-off its</span>
+                <span class="c1"># imaginary part is noise that would corrupt complex-step derivatives.</span>
+                <span class="c1"># Then clip to a reasonable range.</span>
+                <span class="n">damp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">damp</span><span class="p">),</span> <span class="n">dampLB</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">doDamp</span> <span class="o">=</span> <span class="kc">True</span>
 
         <span class="c1"># Update State Variables</span>
