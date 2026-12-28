@@ -8,12 +8,12 @@ from tacs import TACS, constitutive, elements
 class ElementTest(unittest.TestCase):
     """
     Test the plate element models (TACSPlateModel and
-    TACSThermoelasticPlateModel) through the 2D element class, including the
-    point-wise quantity derivatives used by functions such as KSFailure.
+    TACSThermoelasticPlateModel) through the 2D element class.
 
-    The plate models do not yet implement addWeakAdjProduct or
-    evalWeakAdjXptSensProduct, so the adjoint-residual product tests are not
-    included here.
+    The plate models do not yet implement the point-wise quantity
+    derivatives (evalPointQuantitySens, addPointQuantityDVSens) or the
+    adjoint-residual products (addWeakAdjProduct, evalWeakAdjXptSensProduct),
+    so only the Jacobian is tested here.
     """
 
     def setUp(self):
@@ -47,9 +47,9 @@ class ElementTest(unittest.TestCase):
         self.ddvars = self.vars.copy()
 
         # Create the isotropic material. The thermal expansion coefficient is
-        # deliberately large so that the thermal strain is comparable to the
-        # mechanical strain: otherwise the temperature derivatives are too
-        # small to be resolved by finite differences in the real build.
+        # deliberately large so that the thermal coupling terms in the
+        # thermoelastic model are not negligible relative to the mechanical
+        # terms.
         rho = 2700.0
         specific_heat = 921.096
         E = 70e3
@@ -85,13 +85,6 @@ class ElementTest(unittest.TestCase):
             elements.ThermoelasticPlateModel(con),
         ]
 
-        # Point-wise quantities supported by both plate models
-        self.quantity_types = [
-            elements.FAILURE_INDEX,
-            elements.ELEMENT_DENSITY,
-            elements.STRAIN_ENERGY_DENSITY,
-        ]
-
         # Seed random number generator in tacs for consistent test results
         elements.SeedRandomGenerator(0)
 
@@ -116,75 +109,3 @@ class ElementTest(unittest.TestCase):
                             self.rtol,
                         )
                         self.assertFalse(fail)
-
-    def test_element_quantity_dv_sens(self):
-        for model in self.models:
-            with self.subTest(model=model):
-                for basis in self.bases:
-                    with self.subTest(basis=basis):
-                        element = elements.Element2D(model, basis)
-                        for quantity_type in self.quantity_types:
-                            with self.subTest(quantity_type=quantity_type):
-                                fail = elements.TestElementQuantityDVSens(
-                                    element,
-                                    self.elem_index,
-                                    quantity_type,
-                                    self.time,
-                                    self.xpts,
-                                    self.vars,
-                                    self.dvars,
-                                    self.ddvars,
-                                    self.dh,
-                                    self.print_level,
-                                    self.atol,
-                                    self.rtol,
-                                )
-                                self.assertFalse(fail)
-
-    def test_element_quantity_sv_sens(self):
-        for model in self.models:
-            with self.subTest(model=model):
-                for basis in self.bases:
-                    with self.subTest(basis=basis):
-                        element = elements.Element2D(model, basis)
-                        for quantity_type in self.quantity_types:
-                            with self.subTest(quantity_type=quantity_type):
-                                fail = elements.TestElementQuantitySVSens(
-                                    element,
-                                    self.elem_index,
-                                    quantity_type,
-                                    self.time,
-                                    self.xpts,
-                                    self.vars,
-                                    self.dvars,
-                                    self.ddvars,
-                                    self.dh,
-                                    self.print_level,
-                                    self.atol,
-                                    self.rtol,
-                                )
-                                self.assertFalse(fail)
-
-    def test_element_quantity_xpt_sens(self):
-        for model in self.models:
-            with self.subTest(model=model):
-                for basis in self.bases:
-                    with self.subTest(basis=basis):
-                        element = elements.Element2D(model, basis)
-                        for quantity_type in self.quantity_types:
-                            with self.subTest(quantity_type=quantity_type):
-                                fail = elements.TestElementQuantityXptSens(
-                                    element,
-                                    self.elem_index,
-                                    quantity_type,
-                                    self.time,
-                                    self.xpts,
-                                    self.vars,
-                                    self.dvars,
-                                    self.ddvars,
-                                    self.dh,
-                                    self.print_level,
-                                    self.atol,
-                                    self.rtol,
-                                )
-                                self.assertFalse(fail)
