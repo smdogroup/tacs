@@ -74,6 +74,29 @@ class TACSPlateModel : public TACSElementModel {
                       TacsScalar DUt[], TacsScalar DUx[], TacsScalar Jac[]);
 
   /**
+    Add the product of the adjoint variables and the derivative of the
+    residual with respect to the design variables
+  */
+  void addWeakAdjProduct(int elemIndex, const double time, TacsScalar scale,
+                         int n, const double pt[], const TacsScalar X[],
+                         const TacsScalar Xd[], const TacsScalar Ut[],
+                         const TacsScalar Ux[], const TacsScalar Psi[],
+                         const TacsScalar Psix[], int dvLen,
+                         TacsScalar *fdvSens);
+
+  /**
+    Evaluate the adjoint-residual product and its derivatives with respect
+    to the spatial derivatives of the state and adjoint variables
+  */
+  void evalWeakAdjXptSensProduct(int elemIndex, const double time, int n,
+                                 const double pt[], const TacsScalar X[],
+                                 const TacsScalar Xd[], const TacsScalar Ut[],
+                                 const TacsScalar Ux[], const TacsScalar Psi[],
+                                 const TacsScalar Psix[], TacsScalar *product,
+                                 TacsScalar dfdX[], TacsScalar dfdXd[],
+                                 TacsScalar dfdUx[], TacsScalar dfdPsix[]);
+
+  /**
      Evaluate a point-wise quantity of interest at a quadrature point
   */
   int evalPointQuantity(int elemIndex, const int quantityType,

@@ -73,6 +73,64 @@ static inline void evalPlateStrain(const TacsScalar Ut[], const TacsScalar Ux[],
   e[8] = 0.0;
 }
 
+/*
+  Add the transpose of the strain-displacement relationship for the
+  spatial-derivative terms only: accumulate scale*(de/dUx)^{T}*sens into
+  dfdUx.
+*/
+static inline void addPlateStrainUxSens(const TacsScalar scale,
+                                        const TacsScalar sens[],
+                                        TacsScalar dfdUx[]) {
+  dfdUx[0] += scale * sens[0];  // exx = u,x
+  dfdUx[3] += scale * sens[1];  // eyy = v,y
+  dfdUx[1] += scale * sens[2];  // exy = u,y + v,x
+  dfdUx[2] += scale * sens[2];
+
+  dfdUx[8] += scale * sens[3];  // kxx = roty,x
+  dfdUx[7] -= scale * sens[4];  // kyy = -rotx,y
+  dfdUx[9] += scale * sens[5];  // kxy = roty,y - rotx,x
+  dfdUx[6] -= scale * sens[5];
+
+  dfdUx[5] += scale * sens[6];  // eyz = w,y - rotx
+  dfdUx[4] += scale * sens[7];  // exz = w,x + roty
+}
+
+/*
+  Add the transpose of the strain-displacement relationship: given the
+  derivative of a scalar w.r.t. the plate strain (sens), accumulate
+  scale*(de/dUt)^{T}*sens and scale*(de/dUx)^{T}*sens into dfdUt/dfdUx.
+  The temperature dependence is handled by the caller.
+*/
+static inline void addPlateStrainSens(const TacsScalar scale,
+                                      const TacsScalar sens[],
+                                      TacsScalar dfdUt[], TacsScalar dfdUx[]) {
+  addPlateStrainUxSens(scale, sens, dfdUx);
+  dfdUt[9] -= scale * sens[6];   // eyz = w,y - rotx
+  dfdUt[12] += scale * sens[7];  // exz = w,x + roty
+}
+
+/*
+  Apply the strain-displacement relationship in evalPlateStrain() to the
+  adjoint variables. Unlike Ut, Psi holds a single value per variable, so
+  the rotations are Psi[3] and Psi[4].
+*/
+static inline void evalPlateAdjStrain(const TacsScalar Psi[],
+                                      const TacsScalar Psix[],
+                                      TacsScalar phi[]) {
+  phi[0] = Psix[0];            // exx = u,x
+  phi[1] = Psix[3];            // eyy = v,y
+  phi[2] = Psix[1] + Psix[2];  // exy = u,y + v,x
+
+  phi[3] = Psix[8];            // kxx = roty,x
+  phi[4] = -Psix[7];           // kyy = -rotx,y
+  phi[5] = Psix[9] - Psix[6];  // kxy = roty,y - rotx,x
+
+  phi[6] = Psix[5] - Psi[3];  // eyz = w,y - rotx
+  phi[7] = Psix[4] + Psi[4];  // exz = w,x + roty
+
+  phi[8] = 0.0;
+}
+
 TACSThermoelasticPlateModel::TACSThermoelasticPlateModel(
     TACSShellConstitutive *_con) {
   con = _con;
@@ -393,6 +451,118 @@ void TACSThermoelasticPlateModel::evalWeakMatrix(
 }
 
 /*
+  Add the product of the adjoint variables and the derivative of the
+  residual with respect to the design variables.
+
+  The residual contribution at a quadrature point is psi^{T} R =
+  rho*(u,tt*psi_u + v,tt*psi_v + w,tt*psi_w) + c*rho*T,t*psi_T +
+  phi^{T} C e + psi_grad^{T} K grad, where phi is the strain-displacement
+  operator applied to the adjoint variables and e includes the thermal
+  strain.
+*/
+void TACSThermoelasticPlateModel::addWeakAdjProduct(
+    int elemIndex, const double time, TacsScalar scale, int n,
+    const double pt[], const TacsScalar X[], const TacsScalar Xd[],
+    const TacsScalar Ut[], const TacsScalar Ux[], const TacsScalar Psi[],
+    const TacsScalar Psix[], int dvLen, TacsScalar *dfdx) {
+  // Evaluate the density and specific heat
+  TacsScalar rho = con->evalDensity(elemIndex, pt, X);
+  TacsScalar c = con->evalSpecificHeat(elemIndex, pt, X);
+
+  // Inertial and heat capacity terms
+  TacsScalar rho_coef = scale * (Ut[2] * Psi[0] + Ut[5] * Psi[1] +
+                                 Ut[8] * Psi[2] + c * Ut[16] * Psi[5]);
+  con->addDensityDVSens(elemIndex, rho_coef, pt, X, dvLen, dfdx);
+
+  TacsScalar c_coef = scale * rho * Ut[16] * Psi[5];
+  con->addSpecificHeatDVSens(elemIndex, c_coef, pt, X, dvLen, dfdx);
+
+  // Stiffness terms
+  TacsScalar e[9], et[9], phi[9];
+  TacsScalar theta = Ut[3 * 5];  // The temperature
+  con->evalThermalStrain(elemIndex, pt, X, theta, et);
+  evalPlateStrain(Ut, Ux, et, e);
+  evalPlateAdjStrain(Psi, Psix, phi);
+  con->addStressDVSens(elemIndex, scale, pt, X, e, phi, dvLen, dfdx);
+
+  // Add the dependence of the thermal strain on the design variables
+  TacsScalar a[9];
+  con->evalStress(elemIndex, pt, X, phi, a);
+  con->addThermalStrainDVSens(elemIndex, pt, X, -theta * scale, a, dvLen, dfdx);
+
+  // Heat flux terms
+  TacsScalar grad[2], psi[2];
+  grad[0] = Ux[10];
+  grad[1] = Ux[11];
+  psi[0] = Psix[10];
+  psi[1] = Psix[11];
+  con->addHeatFluxDVSens(elemIndex, scale, pt, X, grad, psi, dvLen, dfdx);
+}
+
+/*
+  Evaluate the adjoint-residual product and its derivatives with respect
+  to the spatial derivatives of the state and adjoint variables. The
+  plate model has no explicit dependence on X or Xd.
+*/
+void TACSThermoelasticPlateModel::evalWeakAdjXptSensProduct(
+    int elemIndex, const double time, int n, const double pt[],
+    const TacsScalar X[], const TacsScalar Xd[], const TacsScalar Ut[],
+    const TacsScalar Ux[], const TacsScalar Psi[], const TacsScalar Psix[],
+    TacsScalar *product, TacsScalar dfdX[], TacsScalar dfdXd[],
+    TacsScalar dfdUx[], TacsScalar dfdPsix[]) {
+  dfdX[0] = dfdX[1] = dfdX[2] = 0.0;
+  for (int i = 0; i < 6; i++) {
+    dfdXd[i] = 0.0;
+  }
+  for (int i = 0; i < 2 * 6; i++) {
+    dfdUx[i] = 0.0;
+    dfdPsix[i] = 0.0;
+  }
+
+  // Evaluate the density and specific heat
+  TacsScalar rho = con->evalDensity(elemIndex, pt, X);
+  TacsScalar c = con->evalSpecificHeat(elemIndex, pt, X);
+
+  // Compute the strain and the strain operator applied to the adjoint
+  TacsScalar e[9], et[9], phi[9];
+  TacsScalar theta = Ut[3 * 5];  // The temperature
+  con->evalThermalStrain(elemIndex, pt, X, theta, et);
+  evalPlateStrain(Ut, Ux, et, e);
+  evalPlateAdjStrain(Psi, Psix, phi);
+
+  // Evaluate s = C*e and a = C*phi
+  TacsScalar s[9], a[9];
+  con->evalStress(elemIndex, pt, X, e, s);
+  con->evalStress(elemIndex, pt, X, phi, a);
+
+  *product = rho * (Ut[2] * Psi[0] + Ut[5] * Psi[1] + Ut[8] * Psi[2] +
+                    c * Ut[16] * Psi[5]);
+  for (int i = 0; i < 8; i++) {
+    *product += a[i] * e[i];
+  }
+
+  // d(phi^{T} C e)/dUx = B^{T} a and d(phi^{T} C e)/dPsix = B^{T} s
+  addPlateStrainUxSens(1.0, a, dfdUx);
+  addPlateStrainUxSens(1.0, s, dfdPsix);
+
+  // Heat flux terms: psi_grad^{T} K grad
+  TacsScalar grad[2], psi[2], flux[2], q[2];
+  grad[0] = Ux[10];
+  grad[1] = Ux[11];
+  psi[0] = Psix[10];
+  psi[1] = Psix[11];
+  con->evalHeatFlux(elemIndex, pt, X, grad, flux);
+  con->evalHeatFlux(elemIndex, pt, X, psi, q);
+
+  *product += q[0] * grad[0] + q[1] * grad[1];
+
+  dfdUx[10] = q[0];
+  dfdUx[11] = q[1];
+  dfdPsix[10] = flux[0];
+  dfdPsix[11] = flux[1];
+}
+
+/*
   Evaluate a specified pointwise quantity of interest
 */
 int TACSThermoelasticPlateModel::evalPointQuantity(
@@ -439,7 +609,34 @@ void TACSThermoelasticPlateModel::addPointQuantityDVSens(
     int elemIndex, const int quantityType, const double time, TacsScalar scale,
     int n, const double pt[], const TacsScalar X[], const TacsScalar Xd[],
     const TacsScalar Ut[], const TacsScalar Ux[], const TacsScalar dfdq[],
-    int dvLen, TacsScalar dfdx[]) {}
+    int dvLen, TacsScalar dfdx[]) {
+  if (quantityType == TACS_FAILURE_INDEX) {
+    TacsScalar e[9], et[9];
+    TacsScalar theta = Ut[3 * 5];  // The temperature
+    con->evalThermalStrain(elemIndex, pt, X, theta, et);
+    evalPlateStrain(Ut, Ux, et, e);
+    con->addFailureDVSens(elemIndex, scale * dfdq[0], pt, X, e, dvLen, dfdx);
+
+    // Add the dependence of the thermal strain on the design variables
+    TacsScalar dfde[9];
+    con->evalFailureStrainSens(elemIndex, pt, X, e, dfde);
+    con->addThermalStrainDVSens(elemIndex, pt, X, -scale * dfdq[0] * theta,
+                                dfde, dvLen, dfdx);
+  } else if (quantityType == TACS_ELEMENT_DENSITY) {
+    con->addDensityDVSens(elemIndex, scale * dfdq[0], pt, X, dvLen, dfdx);
+  } else if (quantityType == TACS_STRAIN_ENERGY_DENSITY) {
+    TacsScalar e[9], et[9];
+    TacsScalar theta = Ut[3 * 5];  // The temperature
+    con->evalThermalStrain(elemIndex, pt, X, theta, et);
+    evalPlateStrain(Ut, Ux, et, e);
+
+    TacsScalar s[9];
+    con->evalStress(elemIndex, pt, X, e, s);
+    con->addStressDVSens(elemIndex, scale * dfdq[0], pt, X, e, e, dvLen, dfdx);
+    con->addThermalStrainDVSens(elemIndex, pt, X,
+                                -2.0 * scale * dfdq[0] * theta, s, dvLen, dfdx);
+  }
+}
 
 /*
   Evaluate the derivatives of the point-wise quantity of interest
@@ -450,7 +647,53 @@ void TACSThermoelasticPlateModel::evalPointQuantitySens(
     const double pt[], const TacsScalar X[], const TacsScalar Xd[],
     const TacsScalar Ut[], const TacsScalar Ux[], const TacsScalar dfdq[],
     TacsScalar dfdX[], TacsScalar dfdXd[], TacsScalar dfdUt[],
-    TacsScalar dfdUx[]) {}
+    TacsScalar dfdUx[]) {
+  // Zero all of the outputs: the element scales and accumulates every
+  // entry regardless of the quantity type
+  dfdX[0] = dfdX[1] = dfdX[2] = 0.0;
+  for (int i = 0; i < 6; i++) {
+    dfdXd[i] = 0.0;
+  }
+  for (int i = 0; i < 3 * 6; i++) {
+    dfdUt[i] = 0.0;
+  }
+  for (int i = 0; i < 2 * 6; i++) {
+    dfdUx[i] = 0.0;
+  }
+
+  if (quantityType == TACS_FAILURE_INDEX ||
+      quantityType == TACS_STRAIN_ENERGY_DENSITY) {
+    // Evaluate the thermal strain per unit temperature
+    TacsScalar e[9], et[9];
+    TacsScalar theta = Ut[3 * 5];  // The temperature
+    con->evalThermalStrain(elemIndex, pt, X, 1.0, et);
+    evalPlateStrain(Ut, Ux, theta, et, e);
+
+    // Compute the derivative of the quantity w.r.t. the plate strain
+    TacsScalar sens[9];
+    if (quantityType == TACS_FAILURE_INDEX) {
+      con->evalFailureStrainSens(elemIndex, pt, X, e, sens);
+    } else {
+      // d(e^{T} C e)/de = 2 s
+      TacsScalar s[9];
+      con->evalStress(elemIndex, pt, X, e, s);
+      for (int i = 0; i < 9; i++) {
+        sens[i] = 2.0 * s[i];
+      }
+    }
+
+    // Apply the transpose of the strain-displacement relationship in
+    // evalPlateStrain()
+    addPlateStrainSens(dfdq[0], sens, dfdUt, dfdUx);
+
+    // Add the derivative w.r.t. the temperature: e = e_mech - theta*et
+    TacsScalar dfdtheta = 0.0;
+    for (int i = 0; i < 8; i++) {
+      dfdtheta -= sens[i] * et[i];
+    }
+    dfdUt[3 * 5] += dfdq[0] * dfdtheta;
+  }
+}
 
 /*
   Get the data for visualization at a given point
