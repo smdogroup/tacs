@@ -159,6 +159,14 @@ class TACSShellElement : public TACSElement {
                            const TacsScalar vars[], const TacsScalar dvars[],
                            const TacsScalar ddvars[], TacsScalar fXptSens[]);
 
+  void addPointQuantityXptSens(int elemIndex, int quantityType, double time,
+                               TacsScalar scale, int n, double pt[],
+                               const TacsScalar Xpts[], const TacsScalar vars[],
+                               const TacsScalar dvars[],
+                               const TacsScalar ddvars[],
+                               const TacsScalar dfddetXd,
+                               const TacsScalar dfdq[], TacsScalar dfdXpts[]);
+
   int evalPointQuantity(int elemIndex, int quantityType, double time, int n,
                         double pt[], const TacsScalar Xpts[],
                         const TacsScalar vars[], const TacsScalar dvars[],
@@ -1272,6 +1280,218 @@ void TACSShellElement<quadrature, basis, director, model>::addAdjResXptProduct(
 
   // Add the contributions from the node normals
   TacsShellAddNodeNormalsSens<basis>(Xpts, dfn, fXptSens);
+}
+
+template <class quadrature, class basis, class director, class model>
+void TACSShellElement<quadrature, basis, director, model>::
+    addPointQuantityXptSens(int elemIndex, int quantityType, double time,
+                            TacsScalar scale, int n, double pt[],
+                            const TacsScalar Xpts[], const TacsScalar vars[],
+                            const TacsScalar dvars[], const TacsScalar ddvars[],
+                            const TacsScalar dfddetXd, const TacsScalar dfdq[],
+                            TacsScalar dfdXpts[]) {
+  if (quantityType == TACS_FAILURE_INDEX ||
+      quantityType == TACS_STRAIN_ENERGY_DENSITY) {
+    // Compute the node normal directions
+    TacsScalar fn[3 * num_nodes];
+    TacsShellComputeNodeNormals<basis>(Xpts, fn);
+
+    // Accumulator for the nodal frame-normal-direction sensitivity, closed
+    // at the end via TacsShellAddNodeNormalsSens
+    TacsScalar dfn[3 * num_nodes];
+    memset(dfn, 0, 3 * num_nodes * sizeof(TacsScalar));
+
+    // Compute the director rates
+    TacsScalar d[dsize], ddot[dsize];
+    director::template computeDirectorRates<vars_per_node, offset, num_nodes>(
+        vars, dvars, fn, d, ddot);
+
+    // Set the total number of tying points needed for this element
+    TacsScalar ety[basis::NUM_TYING_POINTS];
+    model::template computeTyingStrain<vars_per_node, basis>(Xpts, fn, vars, d,
+                                                             ety);
+
+    // Compute X, X,xi and the interpolated normal n0
+    TacsScalar X[3], Xxi[6], n0[3], T[9];
+    basis::template interpFields<3, 3>(pt, Xpts, X);
+    basis::template interpFieldsGrad<3, 3>(pt, Xpts, Xxi);
+    basis::template interpFields<3, 3>(pt, fn, n0);
+
+    // Compute the transformation at the quadrature point
+    transform->computeTransform(Xxi, n0, T);
+
+    // Evaluate the displacement gradient at the point
+    TacsScalar XdinvT[9], XdinvzT[9];
+    TacsScalar u0x[9], u1x[9];
+    TacsShellComputeDispGrad<vars_per_node, basis>(
+        pt, Xpts, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, u0x, u1x);
+
+    // Evaluate the tying components of the strain
+    TacsScalar gty[6];  // The symmetric components of the tying strain
+    basis::interpTyingStrain(pt, ety, gty);
+
+    // Compute the symmetric parts of the tying strain
+    TacsScalar e0ty[6];  // e0ty = XdinvT^{T}*gty*XdinvT
+    mat3x3SymmTransformTranspose(XdinvT, gty, e0ty);
+
+    // Compute the set of strain components
+    TacsScalar e[9];  // The components of the strain
+    model::evalStrain(u0x, u1x, e0ty, e);
+    e[8] = 0.0;
+
+    // Compute the sensitivity of the quantity w.r.t. the strain
+    TacsScalar esens[9];
+    if (quantityType == TACS_FAILURE_INDEX) {
+      con->evalFailureStrainSens(elemIndex, pt, X, e, esens);
+    } else {  // quantityType == TACS_STRAIN_ENERGY_DENSITY
+      con->evalStress(elemIndex, pt, X, e, esens);
+      for (int i = 0; i < 9; i++) {
+        esens[i] *= 2.0;
+      }
+    }
+
+    // The detXd-direction seed is always included, regardless of branch
+    TacsScalar ddetXd_total = scale * dfddetXd;
+
+    TacsScalar du0x[9], du1x[9], de0ty[6];
+    model::evalStrainSens(scale * dfdq[0], esens, u0x, u1x, du0x, du1x, de0ty);
+
+    TacsScalar dXxi[6], dn0[3], dT[9], dd[dsize];
+    memset(dXxi, 0, sizeof(dXxi));
+    memset(dn0, 0, sizeof(dn0));
+    memset(dT, 0, sizeof(dT));
+    memset(dd, 0, dsize * sizeof(TacsScalar));
+
+    // Seed on XdinvT from the tying-strain transform
+    // (e0ty = XdinvT^{T}*gty*XdinvT)
+    TacsScalar dXdinvT[9];
+    memset(dXdinvT, 0, sizeof(dXdinvT));
+    TacsShellAddTyingStrainXdinvTSens(gty, de0ty, XdinvT, dXdinvT);
+
+    TacsShellAddDispGradXptSens<vars_per_node, basis>(
+        pt, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x, du1x, dXdinvT,
+        ddetXd_total, dXxi, dn0, dfn, dT, dd);
+
+    // Tying-strain contribution: accumulate the seed on the tying-point
+    // strain, then close it into the Xpts/fn/director-field sensitivities
+    TacsScalar dgty[6];
+    mat3x3SymmTransformTransSens(XdinvT, de0ty, dgty);
+    TacsScalar dety[basis::NUM_TYING_POINTS];
+    memset(dety, 0, basis::NUM_TYING_POINTS * sizeof(TacsScalar));
+    basis::addInterpTyingStrainTranspose(pt, dgty, dety);
+    TacsShellAddTyingStrainXptSens<vars_per_node, basis>(vars, d, dety, dfdXpts,
+                                                         dfn);
+    model::template addComputeTyingStrainTranspose<vars_per_node, basis>(
+        Xpts, fn, vars, d, dety, NULL, dd);
+
+    // Add the contributions from the derivative of the director
+    director::template addDirectorRefNormalSens<vars_per_node, offset,
+                                                num_nodes>(vars, fn, dd, dfn);
+
+    // transform->addTransformSens is needed here since dT is generally
+    // nonzero for this branch (T enters u0x/u1x's own construction)
+    transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
+
+    basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
+
+    // Add the contributions from the node normals (final step, every
+    // branch touches fn/n0 in some form, even if only through detXd)
+    TacsShellAddNodeNormalsSens<basis>(Xpts, dfn, dfdXpts);
+    return;
+  }
+
+  if (quantityType != TACS_ELEMENT_DENSITY &&
+      quantityType != TACS_ELEMENT_DISPLACEMENT &&
+      quantityType != TACS_ELEMENT_DENSITY_MOMENT &&
+      quantityType != TACS_ELEMENT_MOMENT_OF_INERTIA &&
+      quantityType != TACS_ELEMENT_ENCLOSED_VOLUME) {
+    // evalPointQuantity returns 0 for any other quantity, so there is
+    // nothing to add
+    return;
+  }
+
+  // Geometry-only quantities: TACS_ELEMENT_DENSITY and
+  // TACS_ELEMENT_DISPLACEMENT depend on Xpts only through detXd; the other
+  // three also have a direct seed on X and n0
+  TacsScalar fn[3 * num_nodes];
+  TacsShellComputeNodeNormals<basis>(Xpts, fn);
+
+  TacsScalar dfn[3 * num_nodes];
+  memset(dfn, 0, 3 * num_nodes * sizeof(TacsScalar));
+
+  TacsScalar X[3], Xxi[6], n0[3];
+  basis::template interpFields<3, 3>(pt, Xpts, X);
+  basis::template interpFieldsGrad<3, 3>(pt, Xpts, Xxi);
+  basis::template interpFields<3, 3>(pt, fn, n0);
+
+  if (quantityType == TACS_ELEMENT_DENSITY_MOMENT) {
+    // quantity[0..2] = density*X + moments[1]*n0
+    TacsScalar moments[3];
+    con->evalMassMoments(elemIndex, pt, X, moments);
+    TacsScalar density = moments[0];
+
+    TacsScalar dX[3], dn0_direct[3];
+    for (int i = 0; i < 3; i++) {
+      dX[i] = scale * dfdq[i] * density;
+      dn0_direct[i] = scale * dfdq[i] * moments[1];
+    }
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dX, dfdXpts);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dn0_direct, dfn);
+  } else if (quantityType == TACS_ELEMENT_MOMENT_OF_INERTIA) {
+    // quantity = density*(r^{T}*r*I - r*r^{T}) + Iself*(I - nhat*nhat^{T})
+    // with r = X + zcg*n0 and nhat = n0/|n0|: the transform's third axis is
+    // the unit normal, so T*diag(Iself, Iself, 0)*T^{T} = Iself*(I -
+    // nhat*nhat^{T}) and the transform sensitivity is not needed
+    TacsScalar moments[3];
+    con->evalMassMoments(elemIndex, pt, X, moments);
+    TacsScalar density = moments[0];
+    TacsScalar zcg = moments[1] / density;
+    TacsScalar Iself = moments[2] - moments[1] * zcg;
+
+    TacsScalar r[3], nhat[3];
+    for (int i = 0; i < 3; i++) {
+      r[i] = X[i] + zcg * n0[i];
+      nhat[i] = n0[i];
+    }
+    TacsScalar nnorm = vec3Normalize(nhat);
+
+    // The seed as a symmetric matrix, so that dfdq^{T}*quantity = F:Q
+    TacsScalar F[6] = {dfdq[0], 0.5 * dfdq[1], 0.5 * dfdq[2],
+                       dfdq[3], 0.5 * dfdq[4], dfdq[5]};
+    TacsScalar trF = F[0] + F[3] + F[5];
+    TacsScalar Fr[3], Fn[3];
+    mat3x3SymmMult(F, r, Fr);
+    mat3x3SymmMult(F, nhat, Fn);
+    TacsScalar nFn = vec3Dot(nhat, Fn);
+
+    TacsScalar dX[3], dn0_direct[3];
+    for (int i = 0; i < 3; i++) {
+      dX[i] = 2.0 * scale * density * (trF * r[i] - Fr[i]);
+      dn0_direct[i] =
+          zcg * dX[i] - 2.0 * scale * Iself * (Fn[i] - nFn * nhat[i]) / nnorm;
+    }
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dX, dfdXpts);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dn0_direct, dfn);
+  } else if (quantityType == TACS_ELEMENT_ENCLOSED_VOLUME) {
+    // quantity[0] = (X.n0)/3
+    TacsScalar dX[3], dn0_direct[3];
+    for (int i = 0; i < 3; i++) {
+      dX[i] = scale * dfdq[0] * n0[i] / 3.0;
+      dn0_direct[i] = scale * dfdq[0] * X[i] / 3.0;
+    }
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dX, dfdXpts);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dn0_direct, dfn);
+  }
+
+  // The seed on detXd, which every quantity has
+  TacsScalar dXxi[6], dn0[3];
+  TacsShellComputeDetXdSens(scale * dfddetXd, Xxi, n0, dXxi, dn0);
+  basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
+  basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
+
+  // Add the contributions from the node normals
+  TacsShellAddNodeNormalsSens<basis>(Xpts, dfn, dfdXpts);
 }
 
 template <class quadrature, class basis, class director, class model>

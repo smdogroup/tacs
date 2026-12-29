@@ -97,6 +97,21 @@ inline void TacsShellExtractFrame(const TacsScalar Xd[], TacsScalar Xxi[]) {
 }
 
 /*
+  Add the sensitivity of detXd = det(assembleFrame(Xxi, n0)) with respect to
+  Xxi and n0 for a seed ddetXd on the determinant, overwriting dXxi and dn0.
+*/
+static inline void TacsShellComputeDetXdSens(const TacsScalar ddetXd,
+                                             const TacsScalar Xxi[],
+                                             const TacsScalar n0[],
+                                             TacsScalar dXxi[],
+                                             TacsScalar dn0[]) {
+  TacsScalar Xd[9], dXd[9] = {0.0};
+  TacsShellAssembleFrame(Xxi, n0, Xd);
+  addDet3x3Sens(ddetXd, Xd, dXd);
+  TacsShellExtractFrame(dXd, dXxi, dn0);
+}
+
+/*
   Accumulate a sensitivity dXd w.r.t. the frame Xd = assembleFrame(Xxi, n)
   into dXxi and dn
 */
