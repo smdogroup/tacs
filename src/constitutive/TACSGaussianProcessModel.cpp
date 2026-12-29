@@ -89,6 +89,21 @@ TacsScalar TACSGaussianProcessModel::predictMeanTestDataSens(
   return Ytest;
 }
 
+TacsScalar TACSBucklingGaussianProcessModel::squaredDistance(
+    const TacsScalar *Xtest, const TacsScalar *Xtrain, TacsScalar *Xdiff) {
+  // Compute the (affine-shifted) difference between the test and training
+  // points, and return the squared distance between them
+  TacsScalar sum_sq = 0.0;
+  for (int i = 0; i < N_PARAM; i++) {
+    Xdiff[i] = Xtest[i] - Xtrain[i];
+    if (i == 1 && affine) {
+      Xdiff[i] -= 0.25 * (Xtest[2] - Xtrain[2]);
+    }
+    sum_sq += Xdiff[i] * Xdiff[i];
+  }
+  return sum_sq;
+}
+
 TacsScalar TACSBucklingGaussianProcessModel::kernel(const TacsScalar *Xtest,
                                                     const TacsScalar *Xtrain) {
   // define the kernel function k(*,*) on training and testing points for one
@@ -105,14 +120,8 @@ TacsScalar TACSBucklingGaussianProcessModel::kernel(const TacsScalar *Xtest,
   }
 
   TacsScalar gam_term = Xtest[2] * Xtrain[2];
-  TacsScalar sum_sq;
-  for (int i = 0; i < 4; i++) {
-    TacsScalar Xdiff = Xtest[i] - Xtrain[i];
-    if (i == 1 && affine) {
-      Xdiff -= 0.25 * (Xtest[2] - Xtrain[2]);
-    }
-    sum_sq += Xdiff * Xdiff;
-  }
+  TacsScalar Xdiff[N_PARAM];
+  TacsScalar sum_sq = squaredDistance(Xtest, Xtrain, Xdiff);
   TacsScalar base = (1.0 + sum_sq / 2.0 / theta[3] / theta[3] / theta[4]);
   TacsScalar RQ_term = pow(base, -theta[4]);
 
@@ -150,22 +159,12 @@ void TACSBucklingGaussianProcessModel::kernelSens(const TacsScalar ksens,
   jacobian[2] += theta[1] * Xtrain[2];
 
   // RQ term
-  TacsScalar sum_sq;
-  for (int i = 0; i < 4; i++) {
-    TacsScalar Xdiff = Xtest[i] - Xtrain[i];
-    if (i == 1 && affine) {
-      Xdiff -= 0.25 * (Xtest[2] - Xtrain[2]);
-    }
-    sum_sq += Xdiff * Xdiff;
-  }
+  TacsScalar Xdiff[N_PARAM];
+  TacsScalar sum_sq = squaredDistance(Xtest, Xtrain, Xdiff);
   TacsScalar base = (1.0 + sum_sq / 2.0 / theta[3] / theta[3] / theta[4]);
   TacsScalar RQ_term = theta[2] * pow(base, -theta[4]);
-  for (int i = 0; i < 4; i++) {
-    TacsScalar Xdiff = Xtest[i] - Xtrain[i];
-    if (i == 1 && affine) {
-      Xdiff -= 0.25 * (Xtest[2] - Xtrain[2]);
-    }
-    jacobian[i] += RQ_term * -Xdiff / base / theta[3] / theta[3];
+  for (int i = 0; i < N_PARAM; i++) {
+    jacobian[i] += RQ_term * -Xdiff[i] / base / theta[3] / theta[3];
   }
   if (affine) {
     jacobian[2] += RQ_term * -0.25 *

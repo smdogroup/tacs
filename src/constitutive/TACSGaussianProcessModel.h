@@ -287,6 +287,18 @@ class TACSBucklingGaussianProcessModel : public TACSGaussianProcessModel {
   void kernelSens(const TacsScalar ksens, const TacsScalar *Xtest,
                   const TacsScalar *Xtrain, TacsScalar *Xtestsens) override;
 
+  /**
+   * @brief compute the squared distance between a test and training point
+   * used by the rational quadratic term of the kernel
+   *
+   * @param Xtest the test data point, rank 1-tensor of length 4
+   * @param Xtrain the training data point, rank 1-tensor of length 4
+   * @param Xdiff output, the (affine-shifted) difference Xtest - Xtrain
+   * @return the squared distance sum(Xdiff^2)
+   */
+  TacsScalar squaredDistance(const TacsScalar *Xtest, const TacsScalar *Xtrain,
+                             TacsScalar *Xdiff);
+
   // there are 4 parameters [log(xi), log(rho_0), log(1+gamma), log(zeta)] for
   // the axial model
   static const int N_PARAM = 4;

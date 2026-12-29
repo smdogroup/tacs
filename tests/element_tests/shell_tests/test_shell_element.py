@@ -39,6 +39,31 @@ def compute_strain_energy(element, xpts, state):
     return assembler.evalEnergies()[1]
 
 
+def compute_matrix_product(element, xpts, state, direction, assemble):
+    """Return the product of a single-element model's matrix, formed at the given state, with a direction."""
+    num_nodes = element.getNumNodes()
+    creator = TACS.Creator(MPI.COMM_SELF, element.getVarsPerNode())
+    creator.setGlobalConnectivity(
+        num_nodes,
+        np.array([0, num_nodes], dtype=np.intc),
+        np.arange(num_nodes, dtype=np.intc),
+        np.zeros(1, dtype=np.intc),
+    )
+    creator.setElements([element])
+    creator.setNodes(xpts)
+    assembler = creator.createTACS()
+    state_vec = assembler.createVec()
+    direction_vec = assembler.createVec()
+    product_vec = assembler.createVec()
+    state_vec.getArray()[:] = state
+    direction_vec.getArray()[:] = direction
+    assembler.setVariables(state_vec)
+    mat = assembler.createSchurMat()
+    assemble(assembler, mat)
+    mat.mult(direction_vec, product_vec)
+    return product_vec.getArray().copy()
+
+
 class ElementTest(unittest.TestCase):
     def setUp(self):
         max_nodes = 64
@@ -387,6 +412,84 @@ class ElementTest(unittest.TestCase):
                             rtol=1e-10,
                             err_msg=generateTestFailMessage(element, transform),
                         )
+
+    def test_geometric_stiffness(self):
+        """
+        Given a shell element and its nonlinear-strain equivalent,
+        when the geometric stiffness matrix is formed about a displacement state,
+        then it matches the derivative of the nonlinear tangent stiffness along that state.
+        """
+        step = 1e-3
+        nonlinear_equivalents = {
+            elements.Tri3Shell: elements.Tri3NonlinearShell,
+            elements.Quad4Shell: elements.Quad4NonlinearShell,
+            elements.Quad9Shell: elements.Quad9NonlinearShell,
+            elements.Quad16Shell: elements.Quad16NonlinearShell,
+            elements.Tri3NonlinearShell: elements.Tri3NonlinearShell,
+            elements.Quad4NonlinearShell: elements.Quad4NonlinearShell,
+            elements.Quad9NonlinearShell: elements.Quad9NonlinearShell,
+            elements.Quad16NonlinearShell: elements.Quad16NonlinearShell,
+        }
+
+        def assemble_geometric(assembler, mat):
+            assembler.assembleMatType(TACS.GEOMETRIC_STIFFNESS_MATRIX, mat)
+
+        def assemble_tangent(assembler, mat):
+            assembler.assembleJacobian(1.0, 0.0, 0.0, None, mat)
+
+        for transform in self.transforms:
+            for element_handle, nonlinear_handle in nonlinear_equivalents.items():
+                with self.subTest(transform=transform, element=element_handle):
+                    element = element_handle(transform, self.con)
+                    nonlinear_element = nonlinear_handle(transform, self.con)
+                    num_nodes = element.getNumNodes()
+                    num_vars = element.getVarsPerNode() * num_nodes
+                    xpts = self.xpts[: 3 * num_nodes]
+                    state = self.vars[:num_vars]
+                    direction = self.vars[num_vars : 2 * num_vars]
+
+                    product = compute_matrix_product(
+                        element, xpts, state, direction, assemble_geometric
+                    )
+                    forward, backward = (
+                        compute_matrix_product(
+                            nonlinear_element,
+                            xpts,
+                            sign * step * state,
+                            direction,
+                            assemble_tangent,
+                        )
+                        for sign in (1.0, -1.0)
+                    )
+                    reference = (forward - backward) / (2.0 * step)
+                    np.testing.assert_allclose(
+                        product,
+                        reference,
+                        rtol=0.0,
+                        atol=1e-6 * np.linalg.norm(reference),
+                        err_msg=generateTestFailMessage(element, transform),
+                    )
+
+    def test_nan_fails_verification(self):
+        """Assert that the element Jacobian test reports a failure when the state variables contain a NaN."""
+        element = elements.Quad4Shell(self.transforms[0], self.con)
+        nan_vars = self.vars.copy()
+        nan_vars[0] = np.nan
+        fail = elements.TestElementJacobian(
+            element,
+            self.elem_index,
+            self.time,
+            self.xpts,
+            nan_vars,
+            self.dvars,
+            self.ddvars,
+            -1,
+            self.dh,
+            self.print_level,
+            self.atol,
+            self.rtol,
+        )
+        self.assertTrue(fail)
 
 
 if __name__ == "__main__":

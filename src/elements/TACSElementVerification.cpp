@@ -136,7 +136,8 @@ bool TacsAssertAllClose(TacsScalar *testVals, TacsScalar *refVals, int size,
   for (int i = 0; i < size; i++) {
     double absError = fabs(TacsRealPart(testVals[i] - refVals[i]));
     double combinedTol = atol + rtol * fabs(TacsRealPart(refVals[i]));
-    if (absError > combinedTol) {
+    // Negated so that NaN fails
+    if (!(absError <= combinedTol)) {
       all_close = false;
       break;
     }
