@@ -2447,28 +2447,8 @@ void TACSShellElement<quadrature, basis, director, model>::
            moments[1] * (vec3Dot(psi_u0, phi_d) + vec3Dot(psi_d, phi_u0)) +
            moments[2] * vec3Dot(psi_d, phi_d));
 
-      TacsScalar Xd[9], Xdinv[9];
-      TacsShellAssembleFrame(Xxi, n0, Xd);
-      TacsScalar detXd_raw = inv3x3(Xd, Xdinv);
-
-      TacsScalar ddetXd_total = coefTotal * weight;
-      TacsScalar dXd[9];
-      for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-          dXd[3 * i + j] = ddetXd_total * detXd_raw * Xdinv[3 * j + i];
-        }
-      }
-
       TacsScalar dXxi[6], dn0[3];
-      dXxi[0] = dXd[0];
-      dXxi[1] = dXd[1];
-      dXxi[2] = dXd[3];
-      dXxi[3] = dXd[4];
-      dXxi[4] = dXd[6];
-      dXxi[5] = dXd[7];
-      dn0[0] = dXd[2];
-      dn0[1] = dXd[5];
-      dn0[2] = dXd[8];
+      TacsShellComputeDetXdSens(coefTotal * weight, Xxi, n0, dXxi, dn0);
 
       basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
       basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
