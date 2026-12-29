@@ -16,6 +16,25 @@
 #include "TACSShellTraction.h"
 #include "TACSShellUtilities.h"
 
+/*
+  The nonlinear strain model that goes with each strain model. The geometric
+  stiffness matrix is the derivative of the nonlinear tangent stiffness along
+  the state, so its inner-product sensitivities are formed from the residual
+  of the element with the nonlinear strains.
+*/
+template <class model>
+struct TacsShellNonlinearStrain {
+  typedef model type;
+};
+template <>
+struct TacsShellNonlinearStrain<TACSShellLinearModel> {
+  typedef TACSShellNonlinearModel type;
+};
+template <>
+struct TacsShellNonlinearStrain<TACSShellInplaneLinearModel> {
+  typedef TACSShellInplaneNonlinearModel type;
+};
+
 template <class quadrature, class basis, class director, class model>
 class TACSShellElement : public TACSElement {
  public:
@@ -189,6 +208,24 @@ class TACSShellElement : public TACSElement {
                               const TacsScalar ddvars[],
                               const TacsScalar dfdq[], TacsScalar dfdu[]);
 
+  void addMatDVSensInnerProduct(ElementMatrixType matType, int elemIndex,
+                                double time, TacsScalar scale,
+                                const TacsScalar psi[], const TacsScalar phi[],
+                                const TacsScalar Xpts[],
+                                const TacsScalar vars[], int dvLen,
+                                TacsScalar dfdx[]);
+
+  void addMatXptSensInnerProduct(ElementMatrixType matType, int elemIndex,
+                                 double time, TacsScalar scale,
+                                 const TacsScalar psi[], const TacsScalar phi[],
+                                 const TacsScalar Xpts[],
+                                 const TacsScalar vars[], TacsScalar dfdXpts[]);
+
+  void getMatSVSensInnerProduct(ElementMatrixType matType, int elemIndex,
+                                double time, const TacsScalar psi[],
+                                const TacsScalar phi[], const TacsScalar Xpts[],
+                                const TacsScalar vars[], TacsScalar dfdu[]);
+
   void getOutputData(int elemIndex, ElementType etype, int write_flag,
                      const TacsScalar Xpts[], const TacsScalar vars[],
                      const TacsScalar dvars[], const TacsScalar ddvars[],
@@ -204,6 +241,23 @@ class TACSShellElement : public TACSElement {
   static const int usize = 3 * num_nodes;
   static const int dsize = 3 * num_nodes;
   static const int csize = 9 * num_nodes;
+  static const int num_vars = vars_per_node * num_nodes;
+
+  // The element with the strains that the geometric stiffness is based on
+  typedef TACSShellElement<quadrature, basis, director,
+                           typename TacsShellNonlinearStrain<model>::type>
+      NonlinearElement;
+
+  // Are the strains linear in the state variables?
+  static bool hasLinearStrain() {
+    return typeid(model) == typeid(TACSShellLinearModel) ||
+           typeid(model) == typeid(TACSShellInplaneLinearModel);
+  }
+
+  static double getMaxAbs(const TacsScalar q[]);
+  static int getMatProductTerms(ElementMatrixType matType,
+                                const TacsScalar vars[], const TacsScalar phi[],
+                                double coef[], double a[], double b[]);
 
   TACSShellTransform *transform;
   TACSShellConstitutive *con;
@@ -1928,6 +1982,333 @@ void TACSShellElement<quadrature, basis, director, model>::
   } else if (quantityType == TACS_ELEMENT_DISPLACEMENT) {
     // Compute the interpolated displacements
     basis::template addInterpFieldsTranspose<vars_per_node, 3>(pt, dfdq, dfdu);
+  }
+}
+
+/*
+  The largest magnitude of the entries of q
+*/
+template <class quadrature, class basis, class director, class model>
+double TACSShellElement<quadrature, basis, director, model>::getMaxAbs(
+    const TacsScalar q[]) {
+  double value = 0.0;
+  for (int i = 0; i < num_vars; i++) {
+    value = fmax(value, fabs(TacsRealPart(q[i])));
+  }
+  return value;
+}
+
+/*
+  Write psi^{T}*K*phi or psi^{T}*G*phi as the sum of
+
+  coef[i]*psi^{T}*R(a[i]*vars + b[i]*phi)
+
+  where R is the static residual, with the nonlinear strains for G. With
+  TACSLinearizedRotation the strains are at most quadratic in the state, so R
+  is a cubic polynomial and these combinations are exact: the scaling only
+  balances the size of the terms to limit the round-off. For the linear
+  strain models psi^{T}*K*phi = psi^{T}*R(phi).
+
+  Returns the number of terms
+*/
+template <class quadrature, class basis, class director, class model>
+int TACSShellElement<quadrature, basis, director, model>::getMatProductTerms(
+    ElementMatrixType matType, const TacsScalar vars[], const TacsScalar phi[],
+    double coef[], double a[], double b[]) {
+  if (matType == TACS_STIFFNESS_MATRIX && hasLinearStrain()) {
+    coef[0] = 1.0;
+    a[0] = 0.0;
+    b[0] = 1.0;
+    return 1;
+  }
+
+  double varsNorm = getMaxAbs(vars), phiNorm = getMaxAbs(phi);
+  if (phiNorm == 0.0) {
+    return 0;
+  }
+
+  if (matType == TACS_STIFFNESS_MATRIX) {
+    // K*phi = d/dh R(vars + h*phi) at h = 0, from a five-point stencil that
+    // is exact for a cubic
+    const double steps[4] = {1.0, -1.0, 2.0, -2.0};
+    const double weights[4] = {8.0, -8.0, -1.0, 1.0};
+    double h = (varsNorm > 0.0 ? varsNorm : 1.0) / phiNorm;
+    for (int i = 0; i < 4; i++) {
+      coef[i] = weights[i] / (12.0 * h);
+      a[i] = 1.0;
+      b[i] = steps[i] * h;
+    }
+    return 4;
+  }
+
+  // G is the derivative of the nonlinear tangent stiffness along vars at zero
+  // state, so psi^{T}*G*phi is the part of psi^{T}*R that is linear in both
+  // vars and phi
+  if (varsNorm == 0.0) {
+    return 0;
+  }
+  const double signs[4][2] = {
+      {1.0, 1.0}, {1.0, -1.0}, {-1.0, 1.0}, {-1.0, -1.0}};
+  for (int i = 0; i < 4; i++) {
+    coef[i] = 0.25 * signs[i][0] * signs[i][1] * varsNorm * phiNorm;
+    a[i] = signs[i][0] / varsNorm;
+    b[i] = signs[i][1] / phiNorm;
+  }
+  return 4;
+}
+
+/*
+  Add the derivative of psi^{T}*(matrix)*phi w.r.t. the design variables
+*/
+template <class quadrature, class basis, class director, class model>
+void TACSShellElement<quadrature, basis, director, model>::
+    addMatDVSensInnerProduct(ElementMatrixType matType, int elemIndex,
+                             double time, TacsScalar scale,
+                             const TacsScalar psi[], const TacsScalar phi[],
+                             const TacsScalar Xpts[], const TacsScalar vars[],
+                             int dvLen, TacsScalar dfdx[]) {
+  if (matType == TACS_MASS_MATRIX) {
+    const int nquad = quadrature::getNumQuadraturePoints();
+
+    TacsScalar fn[3 * num_nodes];
+    TacsShellComputeNodeNormals<basis>(Xpts, fn);
+
+    TacsScalar zeros[num_vars];
+    memset(zeros, 0, num_vars * sizeof(TacsScalar));
+
+    // The derivatives of the director field along psi and phi
+    TacsScalar d[dsize], ddot[dsize], dddot[dsize];
+    TacsScalar dd_psi[dsize], dd_phi[dsize];
+    director::template computeDirectorRatesDeriv<vars_per_node, offset,
+                                                 num_nodes>(
+        vars, zeros, zeros, psi, fn, d, ddot, dddot, dd_psi);
+    director::template computeDirectorRatesDeriv<vars_per_node, offset,
+                                                 num_nodes>(
+        vars, zeros, zeros, phi, fn, d, ddot, dddot, dd_phi);
+
+    for (int quad_index = 0; quad_index < nquad; quad_index++) {
+      double pt[3];
+      double weight = quadrature::getQuadraturePoint(quad_index, pt);
+
+      // Only detXd is needed from the geometry
+      TacsScalar X[3], Xxi[6], n0[3], Xd[9];
+      basis::template interpFields<3, 3>(pt, Xpts, X);
+      basis::template interpFieldsGrad<3, 3>(pt, Xpts, Xxi);
+      basis::template interpFields<3, 3>(pt, fn, n0);
+      TacsShellAssembleFrame(Xxi, n0, Xd);
+      TacsScalar detXd = weight * det3x3(Xd);
+
+      TacsScalar psi_u0[3], phi_u0[3], psi_d[3], phi_d[3];
+      basis::template interpFields<vars_per_node, 3>(pt, psi, psi_u0);
+      basis::template interpFields<vars_per_node, 3>(pt, phi, phi_u0);
+      basis::template interpFields<3, 3>(pt, dd_psi, psi_d);
+      basis::template interpFields<3, 3>(pt, dd_phi, phi_d);
+
+      // psi^{T}*M*phi = int (m0*psi_u.phi_u + m1*(psi_u.phi_d + psi_d.phi_u)
+      //                      + m2*psi_d.phi_d) detXd
+      TacsScalar coef[3];
+      coef[0] = scale * detXd * vec3Dot(psi_u0, phi_u0);
+      coef[1] =
+          scale * detXd * (vec3Dot(psi_u0, phi_d) + vec3Dot(psi_d, phi_u0));
+      coef[2] = scale * detXd * vec3Dot(psi_d, phi_d);
+
+      con->addMassMomentsDVSens(elemIndex, pt, X, coef, dvLen, dfdx);
+    }
+  } else if (typeid(director) == typeid(TACSLinearizedRotation)) {
+    // psi^{T}*K*phi and psi^{T}*G*phi are sums of psi^{T}*R(q) terms, so
+    // their derivatives are sums of adjoint-residual products. getMatType
+    // treats every type other than the stiffness and mass matrices as the
+    // geometric stiffness, which uses the nonlinear strains.
+    NonlinearElement nonlinear(transform, con);
+    TACSElement *element = this;
+    if (matType != TACS_STIFFNESS_MATRIX) {
+      element = &nonlinear;
+    }
+
+    double coef[4], a[4], b[4];
+    int nterms = getMatProductTerms(matType, vars, phi, coef, a, b);
+    TacsScalar q[num_vars], zeros[num_vars];
+    memset(zeros, 0, num_vars * sizeof(TacsScalar));
+    for (int i = 0; i < nterms; i++) {
+      for (int j = 0; j < num_vars; j++) {
+        q[j] = a[i] * vars[j] + b[i] * phi[j];
+      }
+      element->addAdjResProduct(elemIndex, time, coef[i] * scale, psi, Xpts, q,
+                                zeros, zeros, dvLen, dfdx);
+    }
+  } else {
+    // The residual is not a polynomial of the state for the other directors
+    TACSElement::addMatDVSensInnerProduct(matType, elemIndex, time, scale, psi,
+                                          phi, Xpts, vars, dvLen, dfdx);
+  }
+}
+
+/*
+  Add the derivative of psi^{T}*(matrix)*phi w.r.t. the node locations
+*/
+template <class quadrature, class basis, class director, class model>
+void TACSShellElement<quadrature, basis, director, model>::
+    addMatXptSensInnerProduct(ElementMatrixType matType, int elemIndex,
+                              double time, TacsScalar scale,
+                              const TacsScalar psi[], const TacsScalar phi[],
+                              const TacsScalar Xpts[], const TacsScalar vars[],
+                              TacsScalar dfdXpts[]) {
+  if (matType == TACS_MASS_MATRIX) {
+    // psi^{T}*M*phi depends on the node locations through detXd and through
+    // the reference normals that the director derivatives psi_d and phi_d
+    // are taken about
+    const int nquad = quadrature::getNumQuadraturePoints();
+
+    TacsScalar fn[3 * num_nodes];
+    TacsShellComputeNodeNormals<basis>(Xpts, fn);
+
+    TacsScalar zeros[num_vars];
+    memset(zeros, 0, num_vars * sizeof(TacsScalar));
+
+    TacsScalar d[dsize], ddot[dsize], dddot[dsize];
+    TacsScalar dd_psi[dsize], dd_phi[dsize];
+    director::template computeDirectorRatesDeriv<vars_per_node, offset,
+                                                 num_nodes>(
+        vars, zeros, zeros, psi, fn, d, ddot, dddot, dd_psi);
+    director::template computeDirectorRatesDeriv<vars_per_node, offset,
+                                                 num_nodes>(
+        vars, zeros, zeros, phi, fn, d, ddot, dddot, dd_phi);
+
+    TacsScalar dfn[3 * num_nodes];
+    memset(dfn, 0, 3 * num_nodes * sizeof(TacsScalar));
+
+    // The seeds on the director derivatives along psi and phi
+    TacsScalar dd_seed_psi[dsize], dd_seed_phi[dsize];
+    memset(dd_seed_psi, 0, dsize * sizeof(TacsScalar));
+    memset(dd_seed_phi, 0, dsize * sizeof(TacsScalar));
+
+    for (int quad_index = 0; quad_index < nquad; quad_index++) {
+      double pt[3];
+      double weight = quadrature::getQuadraturePoint(quad_index, pt);
+
+      // Only detXd is needed from the geometry
+      TacsScalar X[3], Xxi[6], n0[3], Xd[9];
+      basis::template interpFields<3, 3>(pt, Xpts, X);
+      basis::template interpFieldsGrad<3, 3>(pt, Xpts, Xxi);
+      basis::template interpFields<3, 3>(pt, fn, n0);
+      TacsShellAssembleFrame(Xxi, n0, Xd);
+      TacsScalar detXd = weight * det3x3(Xd);
+
+      TacsScalar psi_u0[3], phi_u0[3], psi_d[3], phi_d[3];
+      basis::template interpFields<vars_per_node, 3>(pt, psi, psi_u0);
+      basis::template interpFields<vars_per_node, 3>(pt, phi, phi_u0);
+      basis::template interpFields<3, 3>(pt, dd_psi, psi_d);
+      basis::template interpFields<3, 3>(pt, dd_phi, phi_d);
+
+      TacsScalar moments[3];
+      con->evalMassMoments(elemIndex, pt, X, moments);
+
+      // The seed on detXd
+      TacsScalar coefTotal =
+          scale *
+          (moments[0] * vec3Dot(psi_u0, phi_u0) +
+           moments[1] * (vec3Dot(psi_u0, phi_d) + vec3Dot(psi_d, phi_u0)) +
+           moments[2] * vec3Dot(psi_d, phi_d));
+
+      TacsScalar dXxi[6], dn0[3];
+      TacsShellComputeDetXdSens(coefTotal * weight, Xxi, n0, dXxi, dn0);
+
+      basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
+      basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
+
+      // The seeds on psi_d and phi_d
+      TacsScalar dpsi_d[3], dphi_d[3];
+      for (int i = 0; i < 3; i++) {
+        dpsi_d[i] =
+            scale * detXd * (moments[1] * phi_u0[i] + moments[2] * phi_d[i]);
+        dphi_d[i] =
+            scale * detXd * (moments[1] * psi_u0[i] + moments[2] * psi_d[i]);
+      }
+      basis::template addInterpFieldsTranspose<3, 3>(pt, dpsi_d, dd_seed_psi);
+      basis::template addInterpFieldsTranspose<3, 3>(pt, dphi_d, dd_seed_phi);
+    }
+
+    // Add the sensitivity of the director derivatives to the reference
+    // normals
+    TacsScalar zero_dd[dsize];
+    memset(zero_dd, 0, dsize * sizeof(TacsScalar));
+    director::template addDirectorRefNormalSens<vars_per_node, offset,
+                                                num_nodes>(
+        vars, psi, fn, zero_dd, dd_seed_psi, dfn);
+    director::template addDirectorRefNormalSens<vars_per_node, offset,
+                                                num_nodes>(
+        vars, phi, fn, zero_dd, dd_seed_phi, dfn);
+
+    TacsShellAddNodeNormalsSens<basis>(Xpts, dfn, dfdXpts);
+  } else if (typeid(director) == typeid(TACSLinearizedRotation)) {
+    // See addMatDVSensInnerProduct
+    NonlinearElement nonlinear(transform, con);
+    TACSElement *element = this;
+    if (matType != TACS_STIFFNESS_MATRIX) {
+      element = &nonlinear;
+    }
+
+    double coef[4], a[4], b[4];
+    int nterms = getMatProductTerms(matType, vars, phi, coef, a, b);
+    TacsScalar q[num_vars], zeros[num_vars];
+    memset(zeros, 0, num_vars * sizeof(TacsScalar));
+    for (int i = 0; i < nterms; i++) {
+      for (int j = 0; j < num_vars; j++) {
+        q[j] = a[i] * vars[j] + b[i] * phi[j];
+      }
+      element->addAdjResXptProduct(elemIndex, time, coef[i] * scale, psi, Xpts,
+                                   q, zeros, zeros, dfdXpts);
+    }
+  } else {
+    TACSElement::addMatXptSensInnerProduct(matType, elemIndex, time, scale, psi,
+                                           phi, Xpts, vars, dfdXpts);
+  }
+}
+
+/*
+  Compute the derivative of psi^{T}*(matrix)*phi w.r.t. the state variables
+*/
+template <class quadrature, class basis, class director, class model>
+void TACSShellElement<quadrature, basis, director, model>::
+    getMatSVSensInnerProduct(ElementMatrixType matType, int elemIndex,
+                             double time, const TacsScalar psi[],
+                             const TacsScalar phi[], const TacsScalar Xpts[],
+                             const TacsScalar vars[], TacsScalar dfdu[]) {
+  if (typeid(director) != typeid(TACSLinearizedRotation)) {
+    TACSElement::getMatSVSensInnerProduct(matType, elemIndex, time, psi, phi,
+                                          Xpts, vars, dfdu);
+    return;
+  }
+
+  // With TACSLinearizedRotation the mass matrix does not depend on the state,
+  // and neither does the stiffness matrix of the linear strain models
+  memset(dfdu, 0, num_vars * sizeof(TacsScalar));
+  double psiNorm = getMaxAbs(psi), phiNorm = getMaxAbs(phi);
+  if (matType == TACS_MASS_MATRIX || psiNorm == 0.0 || phiNorm == 0.0 ||
+      (matType == TACS_STIFFNESS_MATRIX && hasLinearStrain())) {
+    return;
+  }
+
+  // K is symmetric, so the derivative of psi^{T}*K*phi is the second
+  // derivative of the static residual along psi and phi. R is a cubic
+  // polynomial of the state, so the four-point combination is exact. G is
+  // linear in vars, and its derivative is that of K at vars = 0.
+  NonlinearElement nonlinear(transform, con);
+  const double base = (matType == TACS_STIFFNESS_MATRIX ? 1.0 : 0.0);
+  TacsScalar q[num_vars], res[num_vars], zeros[num_vars];
+  memset(zeros, 0, num_vars * sizeof(TacsScalar));
+  const double signs[4][2] = {
+      {1.0, 1.0}, {1.0, -1.0}, {-1.0, 1.0}, {-1.0, -1.0}};
+  for (int i = 0; i < 4; i++) {
+    for (int j = 0; j < num_vars; j++) {
+      q[j] = base * vars[j] + signs[i][0] / psiNorm * psi[j] +
+             signs[i][1] / phiNorm * phi[j];
+    }
+    memset(res, 0, num_vars * sizeof(TacsScalar));
+    nonlinear.addResidual(elemIndex, time, Xpts, q, zeros, zeros, res);
+    for (int j = 0; j < num_vars; j++) {
+      dfdu[j] += 0.25 * signs[i][0] * signs[i][1] * psiNorm * phiNorm * res[j];
+    }
   }
 }
 
