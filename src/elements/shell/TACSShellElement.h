@@ -1401,29 +1401,19 @@ void TACSShellElement<quadrature, basis, director, model>::
     return;
   }
 
-  if (quantityType == TACS_ELEMENT_MOMENT_OF_INERTIA) {
-    TACSElement::addPointQuantityXptSens(elemIndex, quantityType, time, scale,
-                                         n, pt, Xpts, vars, dvars, ddvars,
-                                         dfddetXd, dfdq, dfdXpts);
-    return;
-  }
-
   if (quantityType != TACS_ELEMENT_DENSITY &&
       quantityType != TACS_ELEMENT_DISPLACEMENT &&
       quantityType != TACS_ELEMENT_DENSITY_MOMENT &&
+      quantityType != TACS_ELEMENT_MOMENT_OF_INERTIA &&
       quantityType != TACS_ELEMENT_ENCLOSED_VOLUME) {
-    // Unrecognized quantity type: evalPointQuantity returns 0 (no value
-    // defined) for anything not in the 7-row coverage table, so there is
-    // nothing to differentiate here -- both this method and the base
-    // class's FD loop would compute nothing, so a plain no-op (not a
-    // forward to base) is the correct, non-wasteful match.
+    // evalPointQuantity returns 0 for any other quantity, so there is
+    // nothing to add
     return;
   }
 
-  // Geometry-only branches: TACS_ELEMENT_DENSITY/TACS_ELEMENT_DISPLACEMENT
-  // depend on Xpts only through the shared detXd-direction term (step 4
-  // below); TACS_ELEMENT_DENSITY_MOMENT/TACS_ELEMENT_ENCLOSED_VOLUME also
-  // have a direct X/n0 seed
+  // Geometry-only quantities: TACS_ELEMENT_DENSITY and
+  // TACS_ELEMENT_DISPLACEMENT depend on Xpts only through detXd; the other
+  // three also have a direct seed on X and n0
   TacsScalar fn[3 * num_nodes];
   TacsShellComputeNodeNormals<basis>(Xpts, fn);
 
@@ -1448,6 +1438,41 @@ void TACSShellElement<quadrature, basis, director, model>::
     }
     basis::template addInterpFieldsTranspose<3, 3>(pt, dX, dfdXpts);
     basis::template addInterpFieldsTranspose<3, 3>(pt, dn0_direct, dfn);
+  } else if (quantityType == TACS_ELEMENT_MOMENT_OF_INERTIA) {
+    // quantity = density*(r^{T}*r*I - r*r^{T}) + Iself*(I - nhat*nhat^{T})
+    // with r = X + zcg*n0 and nhat = n0/|n0|: the transform's third axis is
+    // the unit normal, so T*diag(Iself, Iself, 0)*T^{T} = Iself*(I -
+    // nhat*nhat^{T}) and the transform sensitivity is not needed
+    TacsScalar moments[3];
+    con->evalMassMoments(elemIndex, pt, X, moments);
+    TacsScalar density = moments[0];
+    TacsScalar zcg = moments[1] / density;
+    TacsScalar Iself = moments[2] - moments[1] * zcg;
+
+    TacsScalar r[3], nhat[3];
+    for (int i = 0; i < 3; i++) {
+      r[i] = X[i] + zcg * n0[i];
+      nhat[i] = n0[i];
+    }
+    TacsScalar nnorm = vec3Normalize(nhat);
+
+    // The seed as a symmetric matrix, so that dfdq^{T}*quantity = F:Q
+    TacsScalar F[6] = {dfdq[0], 0.5 * dfdq[1], 0.5 * dfdq[2],
+                       dfdq[3], 0.5 * dfdq[4], dfdq[5]};
+    TacsScalar trF = F[0] + F[3] + F[5];
+    TacsScalar Fr[3], Fn[3];
+    mat3x3SymmMult(F, r, Fr);
+    mat3x3SymmMult(F, nhat, Fn);
+    TacsScalar nFn = vec3Dot(nhat, Fn);
+
+    TacsScalar dX[3], dn0_direct[3];
+    for (int i = 0; i < 3; i++) {
+      dX[i] = 2.0 * scale * density * (trF * r[i] - Fr[i]);
+      dn0_direct[i] =
+          zcg * dX[i] - 2.0 * scale * Iself * (Fn[i] - nFn * nhat[i]) / nnorm;
+    }
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dX, dfdXpts);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, dn0_direct, dfn);
   } else if (quantityType == TACS_ELEMENT_ENCLOSED_VOLUME) {
     // quantity[0] = (X.n0)/3
     TacsScalar dX[3], dn0_direct[3];
@@ -1458,41 +1483,14 @@ void TACSShellElement<quadrature, basis, director, model>::
     basis::template addInterpFieldsTranspose<3, 3>(pt, dX, dfdXpts);
     basis::template addInterpFieldsTranspose<3, 3>(pt, dn0_direct, dfn);
   }
-  // TACS_ELEMENT_DENSITY/TACS_ELEMENT_DISPLACEMENT contribute no direct
-  // seed on X/n0/quantity beyond the shared detXd-direction term below.
 
-  // Shared detXd-direction term: the ONLY Xpts-dependence for
-  // TACS_ELEMENT_DENSITY/TACS_ELEMENT_DISPLACEMENT, and an additional term
-  // for the other two branches above.
-  TacsScalar Xd[9], Xdinv[9];
-  TacsShellAssembleFrame(Xxi, n0, Xd);
-  TacsScalar detXd = inv3x3(Xd, Xdinv);
-
-  TacsScalar ddetXd_total = scale * dfddetXd;
-  TacsScalar dXd[9];
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      dXd[3 * i + j] = ddetXd_total * detXd * Xdinv[3 * j + i];
-    }
-  }
-
+  // The seed on detXd, which every quantity has
   TacsScalar dXxi[6], dn0[3];
-  dXxi[0] = dXd[0];
-  dXxi[1] = dXd[1];
-  dXxi[2] = dXd[3];
-  dXxi[3] = dXd[4];
-  dXxi[4] = dXd[6];
-  dXxi[5] = dXd[7];
-
-  dn0[0] = dXd[2];
-  dn0[1] = dXd[5];
-  dn0[2] = dXd[8];
-
+  TacsShellComputeDetXdSens(scale * dfddetXd, Xxi, n0, dXxi, dn0);
   basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dfdXpts);
   basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
 
-  // Add the contributions from the node normals (final step, every branch
-  // touches fn/n0 in some form, even if only through detXd)
+  // Add the contributions from the node normals
   TacsShellAddNodeNormalsSens<basis>(Xpts, dfn, dfdXpts);
 }
 
