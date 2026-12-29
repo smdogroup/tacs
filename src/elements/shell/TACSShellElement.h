@@ -1191,18 +1191,14 @@ void TACSShellElement<quadrature, basis, director, model>::addAdjResXptProduct(
     memset(dn0, 0, sizeof(dn0));
     memset(dT, 0, sizeof(dT));
 
-    // Primal-direction adjoint, seed = sd
+    // Seeds on the displacement gradients from e^{T}*sd + ed^{T}*s: the
+    // psi-direction gradients (du0xd, du1xd, de0tyd) are seeded by s alone,
+    // the primal gradients (du0x, du1x, de0ty) by sd and, through the
+    // bilinear part of ed, by s
     TacsScalar du0x[9], du1x[9], de0ty[6];
-    model::evalStrainSens(scale * detXd, sd, u0x, u1x, du0x, du1x, de0ty);
-
-    // Psi-direction adjoint, seed = s
     TacsScalar du0xd[9], du1xd[9], de0tyd[6];
-    TacsScalar dfded_zero[9];
-    memset(dfded_zero, 0, sizeof(dfded_zero));
-    TacsScalar du0x_hess[9], du1x_hess[9], de0ty_hess[6];
-    model::evalStrainSensDeriv(scale * detXd, s, u0x, u1x, dfded_zero, u0xd,
-                               u1xd, du0xd, du1xd, de0tyd, du0x_hess, du1x_hess,
-                               de0ty_hess);
+    model::evalStrainSensDeriv(scale * detXd, s, u0x, u1x, sd, u0xd, u1xd,
+                               du0xd, du1xd, de0tyd, du0x, du1x, de0ty);
 
     // Seed on XdinvT from the tying strain transform
     // (e0ty = XdinvT^{T}*gty*XdinvT, e0tyd = XdinvT^{T}*gtyd*XdinvT)
@@ -1228,12 +1224,6 @@ void TACSShellElement<quadrature, basis, director, model>::addAdjResXptProduct(
     TacsScalar dgtyd[6];
     mat3x3SymmTransformTransSens(XdinvT, de0tyd, dgtyd);
     basis::addInterpTyingStrainTranspose(pt, dgtyd, dety_psi);
-
-    // The Hessian-coupling term routes through the primal (vars, d) chain,
-    // since it is the base point's own Xpts-dependence
-    TacsShellAddDispGradXptSens<vars_per_node, basis>(
-        pt, vars, fn, d, Xxi, n0, T, XdinvT, XdinvzT, du0x_hess, du1x_hess,
-        NULL, 0.0, dXxi, dn0, dfn, dT, dd_xpt);
 
     // Fold the T-direction seed back onto Xxi/n0
     transform->addTransformSens(Xxi, n0, dT, dXxi, dn0);
