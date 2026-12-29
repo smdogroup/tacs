@@ -1550,6 +1550,29 @@ void TacsShellAddTyingDispCoupling(const double pt[], const TacsScalar T[],
 }
 
 /*
+  Add the sensitivity of e0ty = XdinvT^{T}*gty*XdinvT with respect to XdinvT
+  for the seed pair (gty, de0ty): dXdinvT += 2*gty*XdinvT*de0ty, with gty
+  and de0ty expanded to full symmetric matrices and the engineering shear
+  seeds halved. Callers with more than one seed pair (primal and
+  psi-direction, or psi and phi) call this once per pair into the same
+  buffer, which is then passed as the XdinvT seed to
+  TacsShellAddDispGradXptSens.
+*/
+static inline void TacsShellAddTyingStrainXdinvTSens(const TacsScalar gty[],
+                                                     const TacsScalar de0ty[],
+                                                     const TacsScalar XdinvT[],
+                                                     TacsScalar dXdinvT[]) {
+  const TacsScalar G[9] = {gty[0], gty[1], gty[2], gty[1], gty[3],
+                           gty[4], gty[2], gty[4], gty[5]};
+  const TacsScalar dE[9] = {2.0 * de0ty[0], de0ty[1],       de0ty[2],
+                            de0ty[1],       2.0 * de0ty[3], de0ty[4],
+                            de0ty[2],       de0ty[4],       2.0 * de0ty[5]};
+  TacsScalar tmp[9];
+  mat3x3MatMult(G, XdinvT, tmp);
+  mat3x3MatMultAdd(tmp, dE, dXdinvT);
+}
+
+/*
   Test the implementation of the shell terms for a given basis
 */
 template <int vars_per_node, class basis>
