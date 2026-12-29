@@ -739,6 +739,74 @@ void TacsShellAddDispGradXptSens(
 }
 
 /**
+  Add the sensitivity of the tying strain with respect to the node
+  locations and the nodal frame normals.
+
+  Given a seed dety on the tying strain computed by model::computeTyingStrain,
+  accumulate d(dety^{T}*ety)/d(Xpts) into dXpts and d(dety^{T}*ety)/d(fn)
+  into dfn. The terms of the tying strain that depend on Xpts or fn are the
+  same in every shell model (the nonlinear models only add terms in the
+  displacement gradient and the director), so this kernel is shared; the
+  sensitivity with respect to the director field is model-specific and is
+  obtained from model::addComputeTyingStrainTranspose with a NULL residual.
+
+  Passing the directional derivatives (varsd, dd) in place of (vars, d) gives
+  the Xpts and fn sensitivity of the directional derivative of the tying
+  strain computed by model::computeTyingStrainDeriv.
+
+  @param vars The element variables, or their directional derivative
+  @param d The director field at each node, or its directional derivative
+  @param dety The seed on the tying strain
+  @param dXpts The accumulated sensitivity with respect to Xpts
+  @param dfn The accumulated sensitivity with respect to fn
+*/
+template <int vars_per_node, class basis>
+void TacsShellAddTyingStrainXptSens(const TacsScalar vars[],
+                                    const TacsScalar d[],
+                                    const TacsScalar dety[], TacsScalar dXpts[],
+                                    TacsScalar dfn[]) {
+  for (int index = 0; index < basis::NUM_TYING_POINTS; index++) {
+    const TacsShellTyingStrainComponent field = basis::getTyingField(index);
+
+    double pt[2];
+    basis::getTyingPoint(index, pt);
+
+    TacsScalar Uxi[6], dXxi[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    basis::template interpFieldsGrad<vars_per_node, 3>(pt, vars, Uxi);
+
+    const TacsScalar scale = 0.5 * dety[index];
+    if (field == TACS_SHELL_G11_COMPONENT) {
+      // g11 = e1^{T}*G*e1
+      for (int i = 0; i < 3; i++) {
+        dXxi[2 * i] = dety[index] * Uxi[2 * i];
+      }
+    } else if (field == TACS_SHELL_G22_COMPONENT) {
+      // g22 = e2^{T}*G*e2
+      for (int i = 0; i < 3; i++) {
+        dXxi[2 * i + 1] = dety[index] * Uxi[2 * i + 1];
+      }
+    } else if (field == TACS_SHELL_G12_COMPONENT) {
+      // g12 = e2^{T}*G*e1
+      for (int i = 0; i < 3; i++) {
+        dXxi[2 * i] = scale * Uxi[2 * i + 1];
+        dXxi[2 * i + 1] = scale * Uxi[2 * i];
+      }
+    } else {
+      // g13 and g23 use the first and second columns of Xxi and Uxi
+      const int col = (field == TACS_SHELL_G23_COMPONENT) ? 1 : 0;
+      TacsScalar d0[3], dn0[3];
+      basis::template interpFields<3, 3>(pt, d, d0);
+      for (int i = 0; i < 3; i++) {
+        dXxi[2 * i + col] = scale * d0[i];
+        dn0[i] = scale * Uxi[2 * i + col];
+      }
+      basis::template addInterpFieldsTranspose<3, 3>(pt, dn0, dfn);
+    }
+    basis::template addInterpFieldsGradTranspose<3, 3>(pt, dXxi, dXpts);
+  }
+}
+
+/**
   Add/accumulate the contributions to the residual from the coefficients
   of u0x, u1x and Ct
 
