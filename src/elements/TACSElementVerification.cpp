@@ -1698,17 +1698,23 @@ int TacsTestElementQuantityXptSens(
 
 #ifdef TACS_USE_COMPLEX
       fd[i] += scale * dfdetXd * TacsImagPart(detXd1) / dh;
-#else
-      fd[i] += scale * dfdetXd * (detXd1 - detXd0) / dh;
-#endif  // TACS_USE_COMPLEX
-
       for (int j = 0; j < count; j++) {
-#ifdef TACS_USE_COMPLEX
         fd[i] += scale * dfdq[j] * TacsImagPart(f1[j]) / dh;
-#else
-        fd[i] += scale * dfdq[j] * (f1[j] - f0[j]) / dh;
-#endif  // TACS_USE_COMPLEX
       }
+#else
+      // Central difference: the node normal and the Jacobian determinant are
+      // nonlinear enough in the node locations that a forward difference
+      // misses the tolerance for some seeds
+      Xt[i] = Xpts[i] - dh;
+      TacsScalar detXd2, f2[9];
+      element->evalPointQuantity(elemIndex, quantityType, time, -1, pt, Xt,
+                                 vars, dvars, ddvars, &detXd2, f2);
+
+      fd[i] += 0.5 * scale * dfdetXd * (detXd1 - detXd2) / dh;
+      for (int j = 0; j < count; j++) {
+        fd[i] += 0.5 * scale * dfdq[j] * (f1[j] - f2[j]) / dh;
+      }
+#endif  // TACS_USE_COMPLEX
     }
   }
 
