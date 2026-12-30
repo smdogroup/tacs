@@ -22,6 +22,9 @@ from tacs import TACS, constitutive, elements, pytacs
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BDF_FILE = os.path.join(BASE_DIR, "./input_files/debug_plate.bdf")
+# Two unit cubes side by side in y, filling the box from the origin to HEXA_BOX
+HEXA_BDF_FILE = os.path.join(BASE_DIR, "./input_files/two_hexs.bdf")
+HEXA_BOX = (1.0, 2.0, 1.0)
 
 INT_SIZE = np.dtype(np.intc).itemsize
 
@@ -49,6 +52,15 @@ def elemCallBack(dvNum, compID, compDescript, elemDescripts, globalDVs, **kwargs
     con = constitutive.IsoShellConstitutive(prop, t=0.01, tNum=dvNum)
     transform = elements.ShellRefAxisTransform(np.array([0.0, 1.0, 0.0]))
     return elements.Quad4Shell(transform, con)
+
+
+def solidElemCallBack(dvNum, compID, compDescript, elemDescripts, globalDVs, **kwargs):
+    """Linear elastic hexahedron."""
+    prop = constitutive.MaterialProperties(rho=2700.0, E=70e9, nu=0.3, ys=270e6)
+    model = elements.LinearElasticity3D(
+        constitutive.SolidConstitutive(prop, t=1.0, tNum=dvNum)
+    )
+    return elements.Element3D(model, elements.LinearHexaBasis())
 
 
 @contextmanager
@@ -141,7 +153,7 @@ class FH5LoaderTest(unittest.TestCase):
             f5.write(contents)
         return path
 
-    def load(self, *paths: str) -> TACS.FH5Loader:
+    def load(self, *paths: str | bytes) -> TACS.FH5Loader:
         """Load one f5 file, or the connectivity from one and the data from another, with a new loader."""
         loader = TACS.FH5Loader()
         loader.loadData(*paths)
@@ -163,17 +175,25 @@ class FH5LoaderTest(unittest.TestCase):
         """
         Given one f5 file with only the connectivity and another with only the nodes,
         when they are loaded together,
-        then the loader returns the same connectivity and nodes as from a single file.
+        then the loader returns the same connectivity and nodes as from a single file, whether the names are str or bytes.
         """
         conn_file = self.write_f5("conn.f5", TACS.OUTPUT_CONNECTIVITY)
         node_file = self.write_f5("nodes.f5", TACS.OUTPUT_NODES)
-        loader = self.load(conn_file, node_file)
         expected = self.load(self.valid_file)
 
-        np.testing.assert_equal(loader.getConnectivity(), expected.getConnectivity())
-        np.testing.assert_array_equal(
-            loader.getContinuousData()[1], expected.getContinuousData()[1][:, :3]
-        )
+        for paths in (
+            (conn_file, node_file),
+            (os.fsencode(conn_file), os.fsencode(node_file)),
+        ):
+            with self.subTest(type=type(paths[0])):
+                loader = self.load(*paths)
+                np.testing.assert_equal(
+                    loader.getConnectivity(), expected.getConnectivity()
+                )
+                np.testing.assert_array_equal(
+                    loader.getContinuousData()[1],
+                    expected.getContinuousData()[1][:, :3],
+                )
 
     def test_truncation(self) -> None:
         """
@@ -373,6 +393,8 @@ class FH5LoaderTest(unittest.TestCase):
             for loader in (nodal, full)
         ]
         np.testing.assert_array_equal(*masks)
+        self.assertTrue(masks[0].any())
+        self.assertFalse(masks[0].all())
 
     def test_unnamed_variables(self) -> None:
         """
@@ -395,6 +417,45 @@ class FH5LoaderTest(unittest.TestCase):
                 TACS.QUAD_ELEMENT, "u", lower=0.0
             ),
         )
+
+    def test_surfaces(self) -> None:
+        """
+        Given a file for a box made of two hexahedra,
+        when the iso-surface, the unmatched faces and a planar mask are computed,
+        then the iso-surface is at the requested x, the faces are those on the outside of the box, and the mask selects
+        the elements whose centroids are past the plane.
+        """
+        fea_assembler = pytacs.pyTACS(HEXA_BDF_FILE, MPI.COMM_WORLD)
+        fea_assembler.initialize(solidElemCallBack)
+        path = os.path.join(self.tmp_dir, "hexa.f5")
+        flag = TACS.OUTPUT_CONNECTIVITY | TACS.OUTPUT_NODES
+        TACS.ToFH5(fea_assembler.assembler, TACS.SOLID_ELEMENT, flag).writeToFile(path)
+        loader = self.load(path)
+        _, _, ptr, conn = loader.getConnectivity()
+        nodes = loader.getContinuousData()[1][:, :3]
+
+        iso_points = loader.getIsoSurfaces(TACS.HEXA_ELEMENT, 0.25, "X").reshape(-1, 3)
+        self.assertGreater(len(iso_points), 0)
+        np.testing.assert_allclose(iso_points[:, 0], 0.25)
+
+        points, _, tris, _ = loader.getUnmatchedEdgesAndFaces(TACS.HEXA_ELEMENT)
+        corners = points.reshape(-1, 3)[tris.reshape(-1, 3)]
+        # 10 of the 12 faces are outside, each split into 2 triangles that lie flat on a side of the box
+        self.assertEqual(len(corners), 20)
+        on_side = np.all(corners == 0.0, axis=1) | np.all(corners == HEXA_BOX, axis=1)
+        self.assertTrue(on_side.any(axis=1).all())
+
+        centroids = np.array(
+            [
+                nodes[conn[start:end]].mean(axis=0)
+                for start, end in zip(ptr[:-1], ptr[1:], strict=True)
+            ]
+        )
+        mask = loader.computePlanarMask(
+            TACS.HEXA_ELEMENT, (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)
+        )
+        np.testing.assert_array_equal(mask, centroids[:, 1] >= 1.0)
+        self.assertEqual(mask.sum(), 1)
 
     def test_component_out_of_range(self) -> None:
         """Assert that asking for the name of a component that does not exist raises a ValueError."""
@@ -424,11 +485,16 @@ class FH5LoaderTest(unittest.TestCase):
         """
         Given a loader that has already loaded a file,
         when it is asked to load another,
-        then a RuntimeError is raised, because the data of the two files would be mixed.
+        then a RuntimeError is raised, because the data of the two files would be mixed, and the first data is unchanged.
         """
         loader = self.load(self.valid_file)
+        conn = loader.getConnectivity()
+        data = loader.getContinuousData()[1]
+        original_data = data.copy()
         with self.assertRaises(RuntimeError):
             loader.loadData(self.valid_file)
+        np.testing.assert_equal(loader.getConnectivity(), conn)
+        np.testing.assert_array_equal(data, original_data)
 
 
 if __name__ == "__main__":
