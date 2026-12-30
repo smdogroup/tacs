@@ -70,6 +70,12 @@ class TACSFH5Loader : public TACSObject {
   // Open data_file and read the results zones; returns nonzero on failure
   int readResults(const char *fname);
 
+  // Set every member to its "nothing loaded" value, without freeing anything
+  void initData();
+
+  // Free the loaded data and return to the "nothing loaded" state
+  void deleteData();
+
   void computeNodeToElement(ElementLayout layout, const int *mask,
                             int num_sub_indices, const int *sub_indices,
                             int **_node_to_element_ptr, int **_node_to_element);

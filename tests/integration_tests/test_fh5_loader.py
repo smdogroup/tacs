@@ -350,6 +350,23 @@ class FH5LoaderTest(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 loader.getComponentName(index)
 
+    def test_failed_load(self) -> None:
+        """
+        Given a loader that failed to load because the second of its two files is missing,
+        when it is used again,
+        then it has no data left from the first file, and it can load a valid file.
+        """
+        loader = TACS.FH5Loader()
+        with self.assertRaisesRegex(ValueError, "missing.f5"):
+            loader.loadData(self.valid_file, os.path.join(self.tmp_dir, "missing.f5"))
+        with self.assertRaises(ValueError):
+            loader.getConnectivity()
+
+        loader.loadData(self.valid_file)
+        np.testing.assert_equal(
+            loader.getConnectivity(), self.load(self.valid_file).getConnectivity()
+        )
+
     def test_reload(self) -> None:
         """
         Given a loader that has already loaded a file,

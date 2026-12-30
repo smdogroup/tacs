@@ -35,7 +35,11 @@ static void *readZone(TACSFH5File *file, const char *fname) {
   return data;
 }
 
-TACSFH5Loader::TACSFH5Loader() {
+TACSFH5Loader::TACSFH5Loader() { initData(); }
+
+TACSFH5Loader::~TACSFH5Loader() { deleteData(); }
+
+void TACSFH5Loader::initData() {
   data_file = NULL;
 
   comp_nums = NULL;
@@ -59,40 +63,38 @@ TACSFH5Loader::TACSFH5Loader() {
   num_vals_element = -1;
 }
 
-TACSFH5Loader::~TACSFH5Loader() {
-  if (comp_nums) {
-    delete[] comp_nums;
-  }
-  if (ltypes) {
-    delete[] ltypes;
-  }
-  if (ptr) {
-    delete[] ptr;
-  }
-  if (conn) {
-    delete[] conn;
-  }
-  if (continuous_data) {
-    delete[] continuous_data;
-  }
-  if (element_data) {
-    delete[] element_data;
-  }
-  if (data_file) {
+void TACSFH5Loader::deleteData() {
+  delete[] comp_nums;
+  delete[] ltypes;
+  delete[] ptr;
+  delete[] conn;
+  delete[] continuous_data;
+  delete[] element_data;
+  if (data_file != NULL) {
     data_file->decref();
   }
+  initData();
 }
 
 int TACSFH5Loader::loadData(const char *conn_fname, const char *data_fname) {
-  int fail = readConnectivity(conn_fname);
-  if (fail != 0) {
-    return fail;
+  // Returned arrays point into the loaded data, so it can't be replaced
+  if (data_file != NULL) {
+    fprintf(stderr, "TACSFH5Loader: Error, data has already been loaded\n");
+    return 1;
   }
 
-  if (data_fname == NULL) {
-    data_fname = conn_fname;
+  int fail = readConnectivity(conn_fname);
+  if (fail == 0) {
+    if (data_fname == NULL) {
+      data_fname = conn_fname;
+    }
+    fail = readResults(data_fname);
   }
-  return readResults(data_fname);
+
+  if (fail != 0) {
+    deleteData();
+  }
+  return fail;
 }
 
 int TACSFH5Loader::readConnectivity(const char *fname) {

@@ -2790,8 +2790,13 @@ cdef class FH5Loader:
         """
         loadData(self, fname, datafile=None)
 
-        Load the data from a file
+        Load the data from a file. A loader can only load successfully once
         """
+        cdef int num_elems
+        self.ptr.getConnectivity(&num_elems, NULL, NULL, NULL, NULL)
+        if num_elems >= 0:
+            raise RuntimeError("FH5Loader: data is already loaded; create a new FH5Loader to load another file")
+
         # The bytes objects must outlive the call, since the char pointers point into them
         cdef bytes conn_bytes = fname.encode("utf8") if isinstance(fname, str) else fname
         cdef bytes data_bytes
@@ -2802,8 +2807,9 @@ cdef class FH5Loader:
             dataname = data_bytes
         fail = self.ptr.loadData(filename, dataname)
         if fail:
+            files = f"'{fname}'" if datafile is None else f"'{fname}' and '{datafile}'"
             raise ValueError(
-                f"FH5Loader: could not load '{fname}': the file is missing, "
+                f"FH5Loader: could not load {files}: a file is missing, "
                 "truncated, not a TACS f5 file or has no element connectivity"
             )
         return
