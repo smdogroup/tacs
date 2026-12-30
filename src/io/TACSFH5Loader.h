@@ -64,6 +64,12 @@ class TACSFH5Loader : public TACSObject {
                                  int **_verts);
 
  private:
+  // Read the four connectivity zones; returns nonzero on failure
+  int readConnectivity(const char *fname);
+
+  // Open data_file and read the results zones; returns nonzero on failure
+  int readResults(const char *fname);
+
   void computeNodeToElement(ElementLayout layout, const int *mask,
                             int num_sub_indices, const int *sub_indices,
                             int **_node_to_element_ptr, int **_node_to_element);

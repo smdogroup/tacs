@@ -17,6 +17,24 @@
 #include "TACSMarchingCubes.h"
 #include "TacsUtilities.h"
 
+/**
+   Read the current zone of an open f5 file
+
+   @param file The file, positioned at the zone to read
+   @param fname The file name, used in the error message
+   @return The zone data, owned by the caller, or NULL if it cannot be read
+*/
+static void *readZone(TACSFH5File *file, const char *fname) {
+  const char *zone_name = NULL;
+  void *data = NULL;
+  if (!file->getZoneData(&zone_name, NULL, NULL, NULL, NULL, &data)) {
+    fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
+            zone_name, fname);
+    return NULL;
+  }
+  return data;
+}
+
 TACSFH5Loader::TACSFH5Loader() {
   data_file = NULL;
 
@@ -66,20 +84,24 @@ TACSFH5Loader::~TACSFH5Loader() {
 }
 
 int TACSFH5Loader::loadData(const char *conn_fname, const char *data_fname) {
-  // Load in the data for the connectivity
-  TACSFH5File *conn_file = new TACSFH5File(MPI_COMM_SELF);
-  conn_file->incref();
-
-  // Open the connectivity file
-  int fail = conn_file->openFile(conn_fname);
-  if (fail) {
-    conn_file->decref();
-    conn_file = NULL;
+  int fail = readConnectivity(conn_fname);
+  if (fail != 0) {
     return fail;
   }
 
+  if (data_fname == NULL) {
+    data_fname = conn_fname;
+  }
+  return readResults(data_fname);
+}
+
+int TACSFH5Loader::readConnectivity(const char *fname) {
+  TACSFH5File *conn_file = new TACSFH5File(MPI_COMM_SELF);
+  conn_file->incref();
+
+  int fail = conn_file->openFile(fname);
   conn_file->firstZone();
-  int iterate = 1;
+  int iterate = (fail == 0);
   while (iterate) {
     const char *zone_name, *var_names;
     TACSFH5File::FH5DataType dtype;
@@ -88,73 +110,48 @@ int TACSFH5Loader::loadData(const char *conn_fname, const char *data_fname) {
     // Get the name of the zone and its dimensions
     conn_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
 
+    int **zone_array = NULL;
+    int zone_elements = dim1;
     if (strcmp("components", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      comp_nums = (int *)idata;
-      if (num_elements < 0) {
-        num_elements = dim1;
-      } else if (num_elements != dim1) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        conn_file->decref();
-        return 1;
-      }
+      zone_array = &comp_nums;
     } else if (strcmp("ltypes", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      ltypes = (int *)idata;
-      if (num_elements < 0) {
-        num_elements = dim1;
-      } else if (num_elements != dim1) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        conn_file->decref();
-        return 1;
-      }
+      zone_array = &ltypes;
     } else if (strcmp("ptr", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      ptr = (int *)idata;
-      if (num_elements < 0) {
-        num_elements = dim1 - 1;
-      } else if (num_elements != dim1 - 1) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        conn_file->decref();
-        return 1;
-      }
+      zone_array = &ptr;
+      zone_elements = dim1 - 1;
     } else if (strcmp("connectivity", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      conn = (int *)idata;
-      conn_size = dim1;
+      zone_array = &conn;
     }
 
-    if (!conn_file->nextZone()) {
-      iterate = 0;
+    if (zone_array != NULL) {
+      void *idata = readZone(conn_file, fname);
+      if (idata == NULL) {
+        fail = 1;
+        break;
+      }
+      *zone_array = (int *)idata;
+
+      // The connectivity zone is sized by the node count, not the elements
+      if (zone_array == &conn) {
+        conn_size = dim1;
+      } else if (num_elements < 0) {
+        num_elements = zone_elements;
+      } else if (num_elements != zone_elements) {
+        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
+        fail = 1;
+        break;
+      }
     }
+
+    iterate = conn_file->nextZone();
   }
 
   conn_file->close();
   conn_file->decref();
+
+  if (fail != 0) {
+    return fail;
+  }
 
   // Without the four connectivity zones nothing else can be interpreted
   if (num_elements < 0 || conn_size < 0 || !comp_nums || !ltypes || !ptr ||
@@ -162,64 +159,56 @@ int TACSFH5Loader::loadData(const char *conn_fname, const char *data_fname) {
     fprintf(stderr,
             "TACSFH5Loader: Error, %s has no element connectivity; write the "
             "file with TACS_OUTPUT_CONNECTIVITY\n",
-            conn_fname);
+            fname);
     return 1;
   }
 
-  {
-    if (!data_fname) {
-      data_fname = conn_fname;
-    }
+  return 0;
+}
 
-    // Load in the data for the connectivity
-    data_file = new TACSFH5File(MPI_COMM_SELF);
-    data_file->incref();
+int TACSFH5Loader::readResults(const char *fname) {
+  data_file = new TACSFH5File(MPI_COMM_SELF);
+  data_file->incref();
 
-    // Open the connectivity file
-    fail = data_file->openFile(data_fname);
-    if (fail) {
-      data_file->decref();
-      data_file = NULL;
-      return fail;
-    }
+  int fail = data_file->openFile(fname);
+  if (fail != 0) {
+    data_file->decref();
+    data_file = NULL;
+    return fail;
+  }
 
-    iterate = 1;
-    while (iterate) {
-      const char *zone_name, *var_names;
-      TACSFH5File::FH5DataType dtype;
-      int dim1, dim2;
+  int iterate = 1;
+  while (iterate) {
+    const char *zone_name, *var_names;
+    TACSFH5File::FH5DataType dtype;
+    int dim1, dim2;
 
-      // Get the name of the zone and its dimensions
-      data_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
+    // Get the name of the zone and its dimensions
+    data_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
 
-      if (strncmp("continuous data", zone_name, 15) == 0) {
-        void *fdata = NULL;
-        if (!data_file->getZoneData(&continuous_zone, &continuous_vars, NULL,
-                                    NULL, NULL, &fdata)) {
-          fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                  zone_name, data_fname);
-          return 1;
-        }
-        num_nodes_continuous = dim1;
-        num_vals_continuous = dim2;
-        continuous_data = (float *)fdata;
-      } else if (strncmp("element data", zone_name, 12) == 0) {
-        void *fdata = NULL;
-        if (!data_file->getZoneData(&element_zone, &element_vars, NULL, NULL,
-                                    NULL, &fdata)) {
-          fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                  zone_name, data_fname);
-          return 1;
-        }
-        num_nodes_element = dim1;
-        num_vals_element = dim2;
-        element_data = (float *)fdata;
+    if (strncmp("continuous data", zone_name, 15) == 0) {
+      void *fdata = readZone(data_file, fname);
+      if (fdata == NULL) {
+        return 1;
       }
-
-      if (!data_file->nextZone()) {
-        iterate = 0;
+      continuous_zone = zone_name;
+      continuous_vars = var_names;
+      num_nodes_continuous = dim1;
+      num_vals_continuous = dim2;
+      continuous_data = (float *)fdata;
+    } else if (strncmp("element data", zone_name, 12) == 0) {
+      void *fdata = readZone(data_file, fname);
+      if (fdata == NULL) {
+        return 1;
       }
+      element_zone = zone_name;
+      element_vars = var_names;
+      num_nodes_element = dim1;
+      num_vals_element = dim2;
+      element_data = (float *)fdata;
     }
+
+    iterate = data_file->nextZone();
   }
 
   return 0;
