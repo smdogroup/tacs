@@ -67,6 +67,13 @@ class TACSFH5Loader : public TACSObject {
   // Read the four connectivity zones; returns nonzero on failure
   int readConnectivity(const char *fname);
 
+  // Read the current zone if it is a connectivity zone; returns nonzero on
+  // failure
+  int readConnectivityZone(TACSFH5File *file, const char *fname);
+
+  // Get the member that stores a connectivity zone, or NULL for any other zone
+  int **findZoneArray(const char *zone_name);
+
   // Open data_file and read the results zones; returns nonzero on failure
   int readResults(const char *fname);
 

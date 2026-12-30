@@ -188,55 +188,8 @@ int TACSFH5Loader::readConnectivity(const char *fname) {
   conn_file->firstZone();
   int iterate = (fail == 0);
   while (iterate) {
-    const char *zone_name, *var_names;
-    TACSFH5File::FH5DataType dtype;
-    int dim1, dim2;
-
-    // Get the name of the zone and its dimensions
-    conn_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
-
-    int **zone_array = NULL;
-    int zone_elements = dim1;
-    if (strcmp("components", zone_name) == 0) {
-      zone_array = &comp_nums;
-    } else if (strcmp("ltypes", zone_name) == 0) {
-      zone_array = &ltypes;
-    } else if (strcmp("ptr", zone_name) == 0) {
-      zone_array = &ptr;
-      zone_elements = dim1 - 1;
-    } else if (strcmp("connectivity", zone_name) == 0) {
-      zone_array = &conn;
-    }
-
-    if (zone_array != NULL) {
-      // ptr needs a row, or the negative count would look like "not set yet"
-      if (dim2 != 1 || zone_elements < 0) {
-        fprintf(stderr,
-                "TACSFH5Loader: Error, the %s zone of %s has the wrong shape\n",
-                zone_name, fname);
-        fail = 1;
-        break;
-      }
-      void *idata = readZone(conn_file, fname, TACSFH5File::FH5_INT);
-      if (idata == NULL) {
-        fail = 1;
-        break;
-      }
-      *zone_array = (int *)idata;
-
-      // The connectivity zone is sized by the node count, not the elements
-      if (zone_array == &conn) {
-        conn_size = dim1;
-      } else if (num_elements < 0) {
-        num_elements = zone_elements;
-      } else if (num_elements != zone_elements) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        fail = 1;
-        break;
-      }
-    }
-
-    iterate = conn_file->nextZone();
+    fail = readConnectivityZone(conn_file, fname);
+    iterate = (fail == 0) && conn_file->nextZone();
   }
 
   conn_file->close();
@@ -257,6 +210,58 @@ int TACSFH5Loader::readConnectivity(const char *fname) {
   }
 
   return 0;
+}
+
+int TACSFH5Loader::readConnectivityZone(TACSFH5File *file, const char *fname) {
+  const char *zone_name, *var_names;
+  TACSFH5File::FH5DataType dtype;
+  int dim1, dim2;
+
+  // Get the name of the zone and its dimensions
+  file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
+
+  int **zone_array = findZoneArray(zone_name);
+  if (zone_array == NULL) {
+    return 0;
+  }
+
+  // ptr needs a row, or the negative count would look like "not set yet"
+  int zone_elements = (zone_array == &ptr) ? dim1 - 1 : dim1;
+  if (dim2 != 1 || zone_elements < 0) {
+    fprintf(stderr,
+            "TACSFH5Loader: Error, the %s zone of %s has the wrong shape\n",
+            zone_name, fname);
+    return 1;
+  }
+  void *idata = readZone(file, fname, TACSFH5File::FH5_INT);
+  if (idata == NULL) {
+    return 1;
+  }
+  *zone_array = (int *)idata;
+
+  // The connectivity zone is sized by the node count, not the elements
+  if (zone_array == &conn) {
+    conn_size = dim1;
+  } else if (num_elements < 0) {
+    num_elements = zone_elements;
+  } else if (num_elements != zone_elements) {
+    fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
+    return 1;
+  }
+  return 0;
+}
+
+int **TACSFH5Loader::findZoneArray(const char *zone_name) {
+  if (strcmp("components", zone_name) == 0) {
+    return &comp_nums;
+  } else if (strcmp("ltypes", zone_name) == 0) {
+    return &ltypes;
+  } else if (strcmp("ptr", zone_name) == 0) {
+    return &ptr;
+  } else if (strcmp("connectivity", zone_name) == 0) {
+    return &conn;
+  }
+  return NULL;
 }
 
 int TACSFH5Loader::readResults(const char *fname) {
