@@ -415,7 +415,7 @@ int TACSFH5File::scanFH5File() {
 
   root = current = tip = NULL;
 
-  while (file_pos + 1 < file_size) {
+  while (file_pos < file_size) {
     // Set the position in the file
     fseek(rfp, file_pos, SEEK_SET);
 
@@ -482,6 +482,11 @@ int TACSFH5File::scanFH5File() {
       return 1;
     }
     file_pos += data_size;
+  }
+
+  if (root == NULL) {
+    fprintf(stderr, "FH5: Error, file contains no zones\n");
+    return 1;
   }
 
   return 0;
