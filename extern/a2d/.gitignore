@@ -1,0 +1,12 @@
+.DS_Store
+*build*/
+*.dSYM
+*.so
+.vscode
+Makefile.in
+*.pyc
+*.vtk
+*.log
+.clang-format
+.clangd
+.cache
