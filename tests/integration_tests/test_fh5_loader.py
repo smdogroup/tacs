@@ -255,7 +255,13 @@ class FH5LoaderTest(unittest.TestCase):
         no_comps_columns = set_int(raw, comps.header, NUM_COLUMNS_FIELD, 0)
         fewer_elem_rows = set_int(raw, elem_data.header, NUM_ROWS_FIELD, conn_size - 1)
 
+        empty_ptr = set_int(raw, ptr.header, NUM_ROWS_FIELD, 0)[ptr.header : ptr.data]
+
         damaged = {
+            "empty ptr zone": raw[: comps.header]
+            + empty_ptr
+            + raw[comps.header : ptr.header]
+            + raw[ptr.end :],
             "ptr not from zero": set_int(raw, ptr.data, 0, 1),
             "wrong element type": set_int(
                 raw, zones["ltypes"].data, num_elems - 1, TACS.HEXA_ELEMENT

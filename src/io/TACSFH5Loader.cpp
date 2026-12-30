@@ -166,9 +166,10 @@ int TACSFH5Loader::readConnectivity(const char *fname) {
     }
 
     if (zone_array != NULL) {
-      if (dim2 != 1) {
+      // ptr needs a row, or the negative count would look like "not set yet"
+      if (dim2 != 1 || zone_elements < 0) {
         fprintf(stderr,
-                "TACSFH5Loader: Error, the %s zone of %s must have 1 column\n",
+                "TACSFH5Loader: Error, the %s zone of %s has the wrong shape\n",
                 zone_name, fname);
         fail = 1;
         break;
