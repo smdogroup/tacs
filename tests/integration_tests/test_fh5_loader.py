@@ -256,6 +256,10 @@ class FH5LoaderTest(unittest.TestCase):
         fewer_elem_rows = set_int(raw, elem_data.header, NUM_ROWS_FIELD, conn_size - 1)
 
         damaged = {
+            "ptr not from zero": set_int(raw, ptr.data, 0, 1),
+            "wrong element type": set_int(
+                raw, zones["ltypes"].data, num_elems - 1, TACS.HEXA_ELEMENT
+            ),
             "ptr past the end": set_int(raw, ptr.data, num_elems, conn_size + 1),
             "ptr decreasing": set_int(raw, ptr.data, 1, -1),
             "node too large": set_int(raw, conn.data, 0, num_nodes),
@@ -272,6 +276,19 @@ class FH5LoaderTest(unittest.TestCase):
         for name, contents in damaged.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 self.load(self.write_bytes(contents))
+
+    def test_mismatched_files(self) -> None:
+        """Assert that loading connectivity with results from a mesh that has fewer nodes raises a ValueError."""
+        with open(self.write_f5("nodes.f5", TACS.OUTPUT_NODES), "rb") as f5:
+            raw = f5.read()
+        nodes = find_zones(raw)["continuous data"]
+        num_nodes = self.assembler.getNumOwnedNodes()
+        row_size = (nodes.end - nodes.data) // num_nodes
+        fewer_nodes = set_int(raw, nodes.header, NUM_ROWS_FIELD, num_nodes - 1)[
+            :-row_size
+        ]
+        with self.assertRaises(ValueError):
+            self.load(self.valid_file, self.write_bytes(fewer_nodes))
 
     def assert_all_raise(self, calls: dict[str, Callable[[], object]]) -> None:
         """Assert that every call raises a ValueError."""
