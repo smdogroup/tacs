@@ -64,7 +64,7 @@ This will generate a .plt or .vtk file respectively.
 In addition to a working implementation of MPI, BLAS and LAPACK, TACS requires Metis 5.1.0 for mesh partitioning. The 5.1.0 version of Metis can be obtained [here](https://src.fedoraproject.org/lookaside/pkgs/metis/metis-5.1.0.tar.gz/5465e67079419a69e0116de24fce58fe/). TACS can optionally use the approximate minimum degree ordering routines from AMD/UFConfig. These were distributed separately, but can now be obtained from SuiteSparse package. If you use AMD, be sure to define the TACS_HAS_AMD_LIBRARY flag within the Makefile.in configuration file. A C++17 compliant compiler is required.
 
 TACS includes a copy of the [A2D](https://github.com/smdogroup/a2d) header-only automatic differentiation library in `extern/a2d`, so there is nothing extra to download.
-See [extern/README.md](extern/README.md) for how to update it.
+If you want to change the version of A2D that TACS uses, see [extern/README.md](extern/README.md).
 
 To convert TACS FH5 output files to tecplot-compatible files, you must install [TecIO](https://tecplot.azureedge.net/products/tecio/2021r2/tecio.tgz). This can be placed in the tacs/extern directory. There is also a FH5 to VTK converter as well that produces (large) ASCII files.
 

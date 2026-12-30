@@ -3,10 +3,11 @@
 ## A2D
 
 `a2d` is a copy of [A2D](https://github.com/smdogroup/a2d), a header-only automatic differentiation library.
-Its files are tracked in TACS like any others, so you don't need to do anything to build with it.
-The copy is managed with `git subtree`, and the instructions below are only for people updating it.
+Its files are tracked in TACS like any others, so cloning, pulling, building and working on TACS need no extra steps.
 
-### Updating A2D
+**You only need the `git subtree` commands below if you want to change the version of A2D that TACS uses.**
+
+### Changing the A2D version
 
 On a new branch with no uncommitted changes, run this from the root TACS directory:
 
@@ -19,7 +20,7 @@ When the pull request is merged into TACS, keep the `git-subtree-dir` and `git-s
 GitHub includes them by default, even for a squash merge.
 `git subtree` and the A2D check in CI use them to find the A2D commit that was imported.
 
-### Changing A2D
+### Changing the A2D code
 
 Make the change in the A2D repository first, then update the copy here.
 CI fails if `extern/a2d` differs from the A2D commit it was imported from.

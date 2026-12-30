@@ -102,7 +102,7 @@ Using git checkout the source
     git clone https://github.com/smdogroup/tacs
 
 TACS includes a copy of the `A2D <https://github.com/smdogroup/a2d>`_ header-only automatic differentiation library in ``extern/a2d``, so there is nothing extra to download.
-``extern/README.md`` explains how to update it.
+If you want to change the version of A2D that TACS uses, see ``extern/README.md``.
 
 After you have cloned TACS, copy the file ``Makefile.in.info`` to a file called ``Makefile.in``.
 When compiling, TACS will look for the paths and settings in ``Makefile.in``.
