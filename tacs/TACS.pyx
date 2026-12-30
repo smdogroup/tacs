@@ -2810,7 +2810,8 @@ cdef class FH5Loader:
             files = f"'{fname}'" if datafile is None else f"'{fname}' and '{datafile}'"
             raise ValueError(
                 f"FH5Loader: could not load {files}: a file is missing, "
-                "truncated, not a TACS f5 file or has no element connectivity"
+                "truncated, not a TACS f5 file or has no element connectivity, "
+                "its zones contradict each other or the two files are from different meshes"
             )
         return
 
@@ -2995,7 +2996,7 @@ cdef class FH5Loader:
             index = var_list.index(name)
 
         if index == -1:
-            raise ValueError('%s not in element data list'%(name))
+            raise ValueError('%s not in nodal or element data list'%(name))
 
         self.ptr.getConnectivity(&num_elements, NULL, NULL, NULL, NULL)
         cdef np.ndarray mask = np.zeros(num_elements, dtype=np.intc)
