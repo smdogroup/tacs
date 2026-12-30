@@ -29,6 +29,6 @@ jobs:
           echo "extern/a2d was imported from A2D commit $commit"
           git fetch --quiet --depth 1 https://github.com/smdogroup/a2d.git "$commit"
           if ! git diff --exit-code FETCH_HEAD HEAD:extern/a2d; then
-            echo "::error::extern/a2d differs from A2D commit $commit. Change A2D in its own repository, then update it here with git subtree pull (see README.md)."
+            echo "::error::extern/a2d differs from A2D commit $commit. Change A2D in its own repository, then update it here with git subtree pull (see extern/README.md)."
             exit 1
           fi
