@@ -19,3 +19,4 @@ jobs:
       with:
         clang-format-version: '20'
         fallback-style: 'Google'
+        exclude-regex: 'extern/a2d'

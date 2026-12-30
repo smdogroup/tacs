@@ -9,6 +9,7 @@ target-version = "py311"
 exclude = [
     "/**/docs/source/conf.py",
     "setup.py",
+    "extern/a2d",
 ]
 
 [tool.ruff.lint]

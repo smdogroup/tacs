@@ -1,0 +1,34 @@
+name: A2D subtree check
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  a2d-subtree-check:
+    name: A2D matches upstream
+    runs-on: ubuntu-latest
+    steps:
+      # The full history is needed to find the commit that last imported A2D
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compare extern/a2d with the A2D commit it was imported from
+        run: |
+          # git subtree records the imported A2D commit in the commit message.
+          # A squash merge can put several imports in one message, so use the last.
+          commit=$(git log -1 --grep='^git-subtree-dir: extern/a2d/*$' --format=%B | sed -n 's/^git-subtree-split: *//p' | tail -n 1)
+          if [ -z "$commit" ]; then
+            echo "::error::No git-subtree-split line found for extern/a2d in the git history. Was it removed from a commit message when merging?"
+            exit 1
+          fi
+          echo "extern/a2d was imported from A2D commit $commit"
+          git fetch --quiet --depth 1 https://github.com/smdogroup/a2d.git "$commit"
+          if ! git diff --exit-code FETCH_HEAD HEAD:extern/a2d; then
+            echo "::error::extern/a2d differs from A2D commit $commit. Change A2D in its own repository, then update it here with git subtree pull (see README.md)."
+            exit 1
+          fi
