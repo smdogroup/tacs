@@ -293,6 +293,12 @@ class FH5LoaderTest(unittest.TestCase):
             "getIsoSurfaces": lambda: loader.getIsoSurfaces(
                 TACS.QUAD_ELEMENT, 0.0, STRESS_NAME
             ),
+            "getUnmatchedEdgesAndFaces": lambda: loader.getUnmatchedEdgesAndFaces(
+                TACS.QUAD_ELEMENT
+            ),
+            "computePlanarMask": lambda: loader.computePlanarMask(
+                TACS.QUAD_ELEMENT, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0)
+            ),
         }
 
     def test_nothing_loaded(self) -> None:
@@ -307,6 +313,35 @@ class FH5LoaderTest(unittest.TestCase):
         """Assert that asking for nodal or element data raises a ValueError if the file only has the connectivity."""
         loader = self.load(self.write_f5("conn.f5", TACS.OUTPUT_CONNECTIVITY))
         self.assert_all_raise(self.data_calls(loader))
+
+    def test_no_coordinates(self) -> None:
+        """Assert that the methods that use node positions raise a ValueError if the file has displacements but no nodes."""
+        loader = self.load(
+            self.write_f5(
+                "disps.f5", TACS.OUTPUT_CONNECTIVITY | TACS.OUTPUT_DISPLACEMENTS
+            )
+        )
+        calls = self.data_calls(loader)
+        self.assert_all_raise(
+            {
+                "getIsoSurfaces": lambda: loader.getIsoSurfaces(
+                    TACS.QUAD_ELEMENT, 0.0, "u"
+                ),
+                "getUnmatchedEdgesAndFaces": calls["getUnmatchedEdgesAndFaces"],
+                "computePlanarMask": calls["computePlanarMask"],
+            }
+        )
+
+    def test_value_mask(self) -> None:
+        """Assert that computeValueMask gives the same mask for a nodal variable whether or not the file has element data."""
+        flag = TACS.OUTPUT_CONNECTIVITY | TACS.OUTPUT_NODES | TACS.OUTPUT_DISPLACEMENTS
+        nodal = self.load(self.write_f5("nodal.f5", flag))
+        full = self.load(self.valid_file)
+        masks = [
+            loader.computeValueMask(TACS.QUAD_ELEMENT, "u", lower=0.0)
+            for loader in (nodal, full)
+        ]
+        np.testing.assert_array_equal(*masks)
 
     def test_component_out_of_range(self) -> None:
         """Assert that asking for the name of a component that does not exist raises a ValueError."""
