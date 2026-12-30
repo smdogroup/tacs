@@ -2786,10 +2786,14 @@ cdef class FH5Loader:
 
         Load the data from a file
         """
-        cdef char *filename = convert_to_chars(fname)
+        # The bytes objects must outlive the call, since the char pointers point into them
+        cdef bytes conn_bytes = fname.encode("utf8") if isinstance(fname, str) else fname
+        cdef bytes data_bytes
+        cdef char *filename = conn_bytes
         cdef char *dataname = NULL
         if datafile is not None:
-            dataname = convert_to_chars(datafile)
+            data_bytes = datafile.encode("utf8") if isinstance(datafile, str) else datafile
+            dataname = data_bytes
         fail = self.ptr.loadData(filename, dataname)
         if fail:
             raise ValueError(
