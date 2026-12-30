@@ -366,6 +366,26 @@ class FH5LoaderTest(unittest.TestCase):
         ]
         np.testing.assert_array_equal(*masks)
 
+    def test_unnamed_variables(self) -> None:
+        """
+        Given a file of displacements written for an element type without variable names,
+        when it is loaded,
+        then there is one name per column, the first is v0, and v0 selects the same elements as u.
+        """
+        flag = TACS.OUTPUT_CONNECTIVITY | TACS.OUTPUT_DISPLACEMENTS
+        path = os.path.join(self.tmp_dir, "unnamed.f5")
+        TACS.ToFH5(self.assembler, TACS.SPRING_ELEMENT, flag).writeToFile(path)
+        loader = self.load(path)
+        names, data = loader.getContinuousData()
+        names = names.split(",")
+
+        self.assertEqual(len(names), data.shape[1])
+        self.assertEqual(names[0], "v0")
+        np.testing.assert_array_equal(
+            loader.computeValueMask(TACS.QUAD_ELEMENT, "v0", lower=0.0),
+            self.load(self.valid_file).computeValueMask(TACS.QUAD_ELEMENT, "u", lower=0.0),
+        )
+
     def test_component_out_of_range(self) -> None:
         """Assert that asking for the name of a component that does not exist raises a ValueError."""
         loader = self.load(self.valid_file)

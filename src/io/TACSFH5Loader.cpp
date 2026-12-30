@@ -242,7 +242,9 @@ int TACSFH5Loader::readResults(const char *fname) {
         return 1;
       }
       continuous_zone = zone_name;
-      continuous_vars = var_names;
+      // TACSToFH5 starts the names with a comma if the first variable is
+      // unnamed
+      continuous_vars = (var_names[0] == ',') ? var_names + 1 : var_names;
       num_nodes_continuous = dim1;
       num_vals_continuous = dim2;
       continuous_data = (float *)fdata;
