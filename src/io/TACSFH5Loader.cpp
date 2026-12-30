@@ -72,6 +72,49 @@ static const char *findPtrError(int num_elements, const int *ltypes,
   return NULL;
 }
 
+/**
+   Check that the node numbers can be used to index the nodal data
+
+   @param conn The connectivity
+   @param conn_size The length of the connectivity
+   @param num_nodes The number of rows of nodal data, or -1 if there is none
+   @return A description of the first problem, or NULL if there is none
+*/
+static const char *findNodeError(const int *conn, int conn_size,
+                                 int num_nodes) {
+  for (int i = 0; i < conn_size; i++) {
+    if (conn[i] < 0 || (num_nodes >= 0 && conn[i] >= num_nodes)) {
+      return "a node number is out of range";
+    }
+  }
+  return NULL;
+}
+
+/**
+   Check that there is one name for every column of a results zone
+
+   @param data The zone data, or NULL if the file doesn't have the zone
+   @param names The comma-separated column names
+   @param num_columns The number of columns in the data
+   @return Whether the number of names is wrong
+*/
+static bool isNameCountWrong(const float *data, const char *names,
+                             int num_columns) {
+  if (data == NULL) {
+    return false;
+  }
+  int num_names = 0;
+  if (names[0] != '\0') {
+    num_names = 1;
+    for (int i = 0; names[i] != '\0'; i++) {
+      if (names[i] == ',') {
+        num_names++;
+      }
+    }
+  }
+  return num_names != num_columns;
+}
+
 TACSFH5Loader::TACSFH5Loader() { initData(); }
 
 TACSFH5Loader::~TACSFH5Loader() { deleteData(); }
@@ -269,14 +312,17 @@ int TACSFH5Loader::readResults(const char *fname) {
 int TACSFH5Loader::checkData() {
   // The post-processing methods use these values as array indices
   const char *error = findPtrError(num_elements, ltypes, ptr, conn_size);
-  for (int i = 0; error == NULL && i < conn_size; i++) {
-    if (conn[i] < 0 ||
-        (continuous_data != NULL && conn[i] >= num_nodes_continuous)) {
-      error = "a node number is out of range";
-    }
+  if (error == NULL) {
+    error = findNodeError(conn, conn_size, num_nodes_continuous);
   }
   if (error == NULL && element_data != NULL && num_nodes_element != conn_size) {
     error = "the element data and connectivity sizes differ";
+  }
+  if (error == NULL &&
+      (isNameCountWrong(continuous_data, continuous_vars,
+                        num_vals_continuous) ||
+       isNameCountWrong(element_data, element_vars, num_vals_element))) {
+    error = "the number of variable names and columns differ";
   }
 
   if (error != NULL) {

@@ -257,7 +257,17 @@ class FH5LoaderTest(unittest.TestCase):
 
         empty_ptr = set_int(raw, ptr.header, NUM_ROWS_FIELD, 0)[ptr.header : ptr.data]
 
+        nodes = zones["continuous data"]
+
+        def change_names(zone: Zone, old: bytes, new: bytes) -> bytes:
+            """Return raw with old replaced by the equally long new in the variable names of a zone."""
+            position = raw.index(old, zone.header, zone.data)
+            return raw[:position] + new + raw[position + len(old) :]
+
         damaged = {
+            "nodal name lost": change_names(nodes, b"u,v", b"uav"),
+            "nodal name added": change_names(nodes, b"rotx", b"r,tx"),
+            "element name lost": change_names(elem_data, b"sx0,", b"sx0a"),
             "empty ptr zone": raw[: comps.header]
             + empty_ptr
             + raw[comps.header : ptr.header]
@@ -275,9 +285,7 @@ class FH5LoaderTest(unittest.TestCase):
             "connectivity not int": set_int(
                 raw, conn.header, TYPE_FIELD, TACS.FH5_FLOAT
             ),
-            "results not float": set_int(
-                raw, zones["continuous data"].header, TYPE_FIELD, TACS.FH5_INT
-            ),
+            "results not float": set_int(raw, nodes.header, TYPE_FIELD, TACS.FH5_INT),
         }
         for name, contents in damaged.items():
             with self.subTest(name), self.assertRaises(ValueError):
@@ -383,7 +391,9 @@ class FH5LoaderTest(unittest.TestCase):
         self.assertEqual(names[0], "v0")
         np.testing.assert_array_equal(
             loader.computeValueMask(TACS.QUAD_ELEMENT, "v0", lower=0.0),
-            self.load(self.valid_file).computeValueMask(TACS.QUAD_ELEMENT, "u", lower=0.0),
+            self.load(self.valid_file).computeValueMask(
+                TACS.QUAD_ELEMENT, "u", lower=0.0
+            ),
         )
 
     def test_component_out_of_range(self) -> None:
