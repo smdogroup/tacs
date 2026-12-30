@@ -1,0 +1,330 @@
+"""
+Test reading f5 files with TACS.FH5Loader.
+
+The valid files are written by TACS.ToFH5 and the invalid ones are damaged copies of them. That the data read back is what
+TACS wrote is checked for many element types by test_write_solution in pytacs_analysis_base_test.py. The layout of an f5
+file is described in TACSFH5File::writeZoneData.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import NamedTuple
+
+import numpy as np
+from mpi4py import MPI
+
+from tacs import TACS, constitutive, elements, pytacs
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BDF_FILE = os.path.join(BASE_DIR, "./input_files/debug_plate.bdf")
+
+INT_SIZE = np.dtype(np.intc).itemsize
+
+# Bytes per value of each zone data type that TACS writes
+ITEM_SIZES = {TACS.FH5_INT: INT_SIZE, TACS.FH5_FLOAT: np.dtype(np.single).itemsize}
+
+# Positions of the integers at the start of each zone
+TYPE_FIELD = 0
+NUM_ROWS_FIELD = 1
+NUM_COLUMNS_FIELD = 2
+NUM_HEADER_FIELDS = 5
+
+ALL_ZONES = (
+    TACS.OUTPUT_CONNECTIVITY
+    | TACS.OUTPUT_NODES
+    | TACS.OUTPUT_DISPLACEMENTS
+    | TACS.OUTPUT_STRESSES
+)
+STRESS_NAME = "sx0"
+
+
+def elemCallBack(dvNum, compID, compDescript, elemDescripts, globalDVs, **kwargs):
+    """Isotropic aluminium shell."""
+    prop = constitutive.MaterialProperties(rho=2800.0, E=70e9, nu=0.3, ys=400e6)
+    con = constitutive.IsoShellConstitutive(prop, t=0.01, tNum=dvNum)
+    transform = elements.ShellRefAxisTransform(np.array([0.0, 1.0, 0.0]))
+    return elements.Quad4Shell(transform, con)
+
+
+@contextmanager
+def silence_stderr() -> Iterator[None]:
+    """Hide what the C++ code prints to stderr, which Python's own redirection cannot do."""
+    saved = os.dup(2)
+    with open(os.devnull, "w") as devnull:
+        os.dup2(devnull.fileno(), 2)
+    try:
+        yield
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+
+
+class Zone(NamedTuple):
+    """Positions in an f5 file of the start of a zone's header, the start of its data and the end of its data."""
+
+    header: int
+    data: int
+    end: int
+
+
+def find_zones(raw: bytes) -> dict[str, Zone]:
+    """Return the position of every zone in a valid f5 file by name, without the time in the names of the results."""
+
+    def read_ints(position: int, count: int) -> list[int]:
+        return np.frombuffer(raw, np.intc, count, position).tolist()
+
+    # Skip the component names
+    position = INT_SIZE
+    for _ in range(read_ints(0, 1)[0]):
+        position += INT_SIZE + read_ints(position, 1)[0]
+
+    zones = {}
+    while position < len(raw):
+        data_type, num_rows, num_columns, name_size, variables_size = read_ints(
+            position, NUM_HEADER_FIELDS
+        )
+        name_start = position + NUM_HEADER_FIELDS * INT_SIZE
+        name = raw[name_start : name_start + name_size - 1].decode()
+        data = name_start + name_size + variables_size
+        end = data + num_rows * num_columns * ITEM_SIZES[data_type]
+        zones[name.split(" t=")[0]] = Zone(position, data, end)
+        position = end
+    return zones
+
+
+def set_int(raw: bytes, start: int, index: int, value: int) -> bytes:
+    """Return a copy of raw with one entry of the integer array that begins at start replaced."""
+    position = start + index * INT_SIZE
+    return raw[:position] + np.intc(value).tobytes() + raw[position + INT_SIZE :]
+
+
+class FH5LoaderTest(unittest.TestCase):
+    N_PROCS = 1
+
+    def setUp(self) -> None:
+        """Create a plate with random displacements and write it to a valid f5 file."""
+        fea_assembler = pytacs.pyTACS(BDF_FILE, MPI.COMM_WORLD)
+        fea_assembler.initialize(elemCallBack)
+        self.assembler = fea_assembler.assembler
+
+        self.disps = self.assembler.createVec()
+        self.disps.getArray()[:] = np.random.default_rng(0).uniform(
+            -1.0, 1.0, self.disps.getArray().size
+        )
+        self.assembler.setVariables(self.disps)
+
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.tmp_dir = tmp_dir.name
+
+        self.valid_file = self.write_f5("valid.f5", ALL_ZONES)
+        with open(self.valid_file, "rb") as f5:
+            self.valid_bytes = f5.read()
+
+    def write_f5(self, name: str, write_flag: int) -> str:
+        """Write the plate to an f5 file with TACS and return its path."""
+        path = os.path.join(self.tmp_dir, name)
+        writer = TACS.ToFH5(self.assembler, TACS.BEAM_OR_SHELL_ELEMENT, write_flag)
+        writer.setComponentName(0, "skin")
+        writer.writeToFile(path)
+        return path
+
+    def write_bytes(self, contents: bytes) -> str:
+        """Write arbitrary contents to a file and return its path."""
+        path = os.path.join(self.tmp_dir, "damaged.f5")
+        with open(path, "wb") as f5:
+            f5.write(contents)
+        return path
+
+    def load(self, *paths: str) -> TACS.FH5Loader:
+        """Load one f5 file, or the connectivity from one and the data from another, with a new loader."""
+        loader = TACS.FH5Loader()
+        loader.loadData(*paths)
+        return loader
+
+    def test_nodal_average(self) -> None:
+        """Assert that getElementDataAsContinuous averages the element data over the elements that share each node."""
+        loader = self.load(self.valid_file)
+        conn = loader.getConnectivity()[3]
+        names, data = loader.getElementData()
+        stress = data[:, names.split(",").index(STRESS_NAME)]
+
+        average = np.bincount(conn, weights=stress) / np.bincount(conn)
+        np.testing.assert_allclose(
+            loader.getElementDataAsContinuous(STRESS_NAME), average, rtol=1e-4
+        )
+
+    def test_separate_files(self) -> None:
+        """
+        Given one f5 file with only the connectivity and another with only the nodes,
+        when they are loaded together,
+        then the loader returns the same connectivity and nodes as from a single file.
+        """
+        conn_file = self.write_f5("conn.f5", TACS.OUTPUT_CONNECTIVITY)
+        node_file = self.write_f5("nodes.f5", TACS.OUTPUT_NODES)
+        loader = self.load(conn_file, node_file)
+        expected = self.load(self.valid_file)
+
+        np.testing.assert_equal(loader.getConnectivity(), expected.getConnectivity())
+        np.testing.assert_array_equal(
+            loader.getContinuousData()[1], expected.getContinuousData()[1][:, :3]
+        )
+
+    def test_truncation(self) -> None:
+        """
+        Given a valid f5 file cut short at every possible length,
+        when it is loaded,
+        then a ValueError is raised, unless the cut is at the end of the connectivity or of a later zone. Those files
+        are valid, so they load, return the zones they contain unchanged, and raise a ValueError for the others.
+        """
+        original = self.load(self.valid_file)
+        zones = find_zones(self.valid_bytes)
+        getters = {
+            "continuous data": "getContinuousData",
+            "element data": "getElementData",
+        }
+        # Figure out which cut lengths leave a valid file
+        valid_lengths = {zones[name].end for name in ("connectivity", *getters)}
+
+        with silence_stderr():
+            for length in range(len(self.valid_bytes) + 1):
+                path = self.write_bytes(self.valid_bytes[:length])
+                with self.subTest(length=length):
+                    # Invalid files should raise an error
+                    if length not in valid_lengths:
+                        with self.assertRaises(ValueError):
+                            self.load(path)
+                        continue
+
+                    # Files cut exactly at a zone end are valid, they're just missing zones
+                    loader = self.load(path)
+                    np.testing.assert_equal(
+                        loader.getConnectivity(), original.getConnectivity()
+                    )
+                    for zone, getter in getters.items():
+                        if zones[zone].end <= length:
+                            np.testing.assert_equal(
+                                getattr(loader, getter)(), getattr(original, getter)()
+                            )
+                        else:
+                            with self.assertRaises(ValueError):
+                                getattr(loader, getter)()
+
+    def test_not_f5(self) -> None:
+        """Assert that loading a missing file, an empty file, or a file of arbitrary bytes raises a ValueError."""
+        paths = {
+            "missing": lambda: os.path.join(self.tmp_dir, "missing.f5"),
+            "empty": lambda: self.write_bytes(b""),
+            "junk": lambda: self.write_bytes(b"\x07" * 100),
+        }
+        for name, get_path in paths.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.load(get_path())
+
+    def test_no_connectivity(self) -> None:
+        """Assert that loading a file that TACS wrote without the connectivity raises a ValueError."""
+        with self.assertRaises(ValueError):
+            self.load(self.write_f5("no_conn.f5", TACS.OUTPUT_NODES))
+
+    def test_no_zones(self) -> None:
+        """Assert that loading a file that TACS wrote with every output turned off raises a ValueError."""
+        with self.assertRaises(ValueError):
+            self.load(self.write_f5("no_zones.f5", 0))
+
+    def test_inconsistent_zones(self) -> None:
+        """
+        Given f5 files of the right length whose zones contradict each other or have the wrong type or shape,
+        when they are loaded,
+        then a ValueError is raised, because using them would read or write outside the loader's arrays.
+        """
+        raw = self.valid_bytes
+        num_elems = self.assembler.getNumElements()
+        num_nodes = self.assembler.getNumOwnedNodes()
+        conn_size = len(self.load(self.valid_file).getConnectivity()[3])
+        zones = find_zones(raw)
+        comps = zones["components"]
+        ptr = zones["ptr"]
+        conn = zones["connectivity"]
+        elem_data = zones["element data"]
+        elem_row_size = (elem_data.end - elem_data.data) // conn_size
+        no_comps_columns = set_int(raw, comps.header, NUM_COLUMNS_FIELD, 0)
+        fewer_elem_rows = set_int(raw, elem_data.header, NUM_ROWS_FIELD, conn_size - 1)
+
+        damaged = {
+            "ptr past the end": set_int(raw, ptr.data, num_elems, conn_size + 1),
+            "ptr decreasing": set_int(raw, ptr.data, 1, -1),
+            "node too large": set_int(raw, conn.data, 0, num_nodes),
+            "node negative": set_int(raw, conn.data, 0, -1),
+            "no columns": no_comps_columns[: comps.data] + raw[comps.end :],
+            "element data too short": fewer_elem_rows[:-elem_row_size],
+            "connectivity not int": set_int(
+                raw, conn.header, TYPE_FIELD, TACS.FH5_FLOAT
+            ),
+            "results not float": set_int(
+                raw, zones["continuous data"].header, TYPE_FIELD, TACS.FH5_INT
+            ),
+        }
+        for name, contents in damaged.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.load(self.write_bytes(contents))
+
+    def assert_all_raise(self, calls: dict[str, Callable[[], object]]) -> None:
+        """Assert that every call raises a ValueError."""
+        for name, call in calls.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                call()
+
+    def data_calls(self, loader: TACS.FH5Loader) -> dict[str, Callable[[], object]]:
+        """Return the calls that need nodal or element data."""
+        return {
+            "getContinuousData": loader.getContinuousData,
+            "getElementData": loader.getElementData,
+            "getElementDataAsContinuous": lambda: loader.getElementDataAsContinuous(
+                STRESS_NAME
+            ),
+            "computeValueMask": lambda: loader.computeValueMask(
+                TACS.QUAD_ELEMENT, STRESS_NAME
+            ),
+            "getIsoSurfaces": lambda: loader.getIsoSurfaces(
+                TACS.QUAD_ELEMENT, 0.0, STRESS_NAME
+            ),
+        }
+
+    def test_nothing_loaded(self) -> None:
+        """Assert that asking a loader for anything before a file is loaded raises a ValueError."""
+        loader = TACS.FH5Loader()
+        calls = self.data_calls(loader)
+        calls["getConnectivity"] = loader.getConnectivity
+        calls["getComponentName"] = lambda: loader.getComponentName(0)
+        self.assert_all_raise(calls)
+
+    def test_data_not_in_file(self) -> None:
+        """Assert that asking for nodal or element data raises a ValueError if the file only has the connectivity."""
+        loader = self.load(self.write_f5("conn.f5", TACS.OUTPUT_CONNECTIVITY))
+        self.assert_all_raise(self.data_calls(loader))
+
+    def test_component_out_of_range(self) -> None:
+        """Assert that asking for the name of a component that does not exist raises a ValueError."""
+        loader = self.load(self.valid_file)
+        for index in (-1, loader.getNumComponents()):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                loader.getComponentName(index)
+
+    def test_reload(self) -> None:
+        """
+        Given a loader that has already loaded a file,
+        when it is asked to load another,
+        then a RuntimeError is raised, because the data of the two files would be mixed.
+        """
+        loader = self.load(self.valid_file)
+        with self.assertRaises(RuntimeError):
+            loader.loadData(self.valid_file)
+
+
+if __name__ == "__main__":
+    unittest.main()
