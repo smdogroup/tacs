@@ -1560,6 +1560,7 @@ int TacsTestElementQuantitySVSens(
   TacsScalar *qdot = new TacsScalar[nvars];
   TacsScalar *qddot = new TacsScalar[nvars];
   memset(result, 0, nvars * sizeof(TacsScalar));
+  memset(fd, 0, nvars * sizeof(TacsScalar));
 
   // Generate a random array
   TacsScalar f0[9], dfdq[9];

@@ -173,6 +173,7 @@ class TACSOrthotropicPly : public TACSObject {
   // ---------------------------------------------------------------------
   TACSOrthotropicPly(TacsScalar _plyThickness,
                      TACSMaterialProperties *_properties);
+  ~TACSOrthotropicPly();
 
   enum CompositeFailureCriterion {
     MAX_STRAIN,        // Smoothed max-strain criterion (KS)

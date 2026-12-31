@@ -202,7 +202,7 @@ void TACSElement2D::addJacobian(int elemIndex, double time, TacsScalar alpha,
     // Evaluate the weak form of the model
     TacsScalar DUt[3 * MAX_VARS_PER_NODE], DUx[2 * MAX_VARS_PER_NODE];
     TacsScalar Jac[25 * MAX_VARS_PER_NODE * MAX_VARS_PER_NODE];
-    model->evalWeakMatrix(TACS_JACOBIAN_MATRIX, elemIndex, n, time, pt, X, Xd,
+    model->evalWeakMatrix(TACS_JACOBIAN_MATRIX, elemIndex, time, n, pt, X, Xd,
                           Ut, Ux, DUt, DUx, Jac);
 
     // Add the contributions to the residual
@@ -577,9 +577,12 @@ void TACSElement2D::addPointQuantitySVSens(
   basis->getFieldGradient(n, pt, Xpts, vars_per_node, vars, dvars, ddvars, X,
                           Xd, J, Ut, Ud, Ux);
 
-  // Evaluate the derivative of the function with respect to X, Ut, Ux
-  TacsScalar dfdX[3], dfdXd[6];
-  TacsScalar dfdUt[3 * MAX_VARS_PER_NODE], dfdUx[2 * MAX_VARS_PER_NODE];
+  // Evaluate the derivative of the function with respect to X, Ut, Ux.
+  // The arrays are zero-initialised so that models which do not implement
+  // evalPointQuantitySens contribute nothing rather than uninitialised values
+  TacsScalar dfdX[3] = {}, dfdXd[6] = {};
+  TacsScalar dfdUt[3 * MAX_VARS_PER_NODE] = {};
+  TacsScalar dfdUx[2 * MAX_VARS_PER_NODE] = {};
   model->evalPointQuantitySens(elemIndex, quantityType, time, n, pt, X, Xd, Ut,
                                Ux, dfdq, dfdX, dfdXd, dfdUt, dfdUx);
 
@@ -612,9 +615,12 @@ void TACSElement2D::addPointQuantityXptSens(
   basis->getFieldGradient(n, pt, Xpts, vars_per_node, vars, dvars, ddvars, X,
                           Xd, J, Ut, Ud, Ux);
 
-  // Evaluate the derivative of the function with respect to X, Ut, Ux
-  TacsScalar dfdX[3], dfdXd[6];
-  TacsScalar dfdUt[3 * MAX_VARS_PER_NODE], dfdUx[2 * MAX_VARS_PER_NODE];
+  // Evaluate the derivative of the function with respect to X, Ut, Ux.
+  // The arrays are zero-initialised so that models which do not implement
+  // evalPointQuantitySens contribute nothing rather than uninitialised values
+  TacsScalar dfdX[3] = {}, dfdXd[6] = {};
+  TacsScalar dfdUt[3 * MAX_VARS_PER_NODE] = {};
+  TacsScalar dfdUx[2 * MAX_VARS_PER_NODE] = {};
   model->evalPointQuantitySens(elemIndex, quantityType, time, n, pt, X, Xd, Ut,
                                Ux, dfdq, dfdX, dfdXd, dfdUt, dfdUx);
 
