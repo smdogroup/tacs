@@ -18,7 +18,7 @@ import numpy as np
 
 import tacs.TACS
 import tacs.functions
-from .base import TACSProblem
+from .base import TACSProblem, updates_assembler_vars
 
 
 class TransientProblem(TACSProblem):
@@ -967,6 +967,7 @@ class TransientProblem(TACSProblem):
         # elements itself is done in the C++ layer.
         self._updateAuxElemDesignVars()
 
+    @updates_assembler_vars
     def solve(self):
         """
         Solve the time integrated transient problem. The
@@ -977,9 +978,6 @@ class TransientProblem(TACSProblem):
         self.callCounter += 1
 
         setupProblemTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         initSolveTime = time.time()
 
@@ -1026,14 +1024,12 @@ class TransientProblem(TACSProblem):
 
         return
 
+    @updates_assembler_vars
     def prepIterativeSolve(self):
         """
         Prepare to solve the time integrated transient problem.
         """
         self.callCounter += 1
-
-        # set problem vars to assembler
-        self._updateAssemblerVars()
 
         return
 
@@ -1144,6 +1140,7 @@ class TransientProblem(TACSProblem):
 
         return TACSProblem.addFunction(self, funcName, funcHandle, compIDs, **kwargs)
 
+    @updates_assembler_vars
     def evalFunctions(self, funcs, evalFuncs=None, ignoreMissing=False):
         """
         This is the main routine for returning useful information from
@@ -1171,9 +1168,6 @@ class TransientProblem(TACSProblem):
         >>> # {'cl_mass':12354.10}
         """
         startTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         if evalFuncs is None:
             evalFuncs = sorted(list(self.functionList))
@@ -1233,6 +1227,7 @@ class TransientProblem(TACSProblem):
             )
             self._pp("+--------------------------------------------------+")
 
+    @updates_assembler_vars
     def evalFunctionsSens(
         self, funcsSens, evalFuncs=None, includeDVSens=True, includeXptSens=True
     ):
@@ -1264,9 +1259,6 @@ class TransientProblem(TACSProblem):
         """
 
         startTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         if evalFuncs is None:
             evalFuncs = sorted(list(self.functionList))
@@ -1407,6 +1399,7 @@ class TransientProblem(TACSProblem):
         for i in range(len(self.auxElems)):
             self.auxElems[i] = tacs.TACS.AuxElements()
 
+    @updates_assembler_vars
     def writeSolution(self, outputDir=None, baseName=None, number=None, timeSteps=None):
         """
         This is a generic shell function that writes the output
@@ -1431,9 +1424,6 @@ class TransientProblem(TACSProblem):
             If None, returns a solution for all time steps.
             Defaults to None.
         """
-        # Make sure assembler variables are up-to-date
-        self._updateAssemblerVars()
-
         # Check input
         if outputDir is None:
             outputDir = self.getOption("outputDir")

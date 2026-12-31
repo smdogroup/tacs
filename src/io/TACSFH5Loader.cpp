@@ -17,7 +17,109 @@
 #include "TACSMarchingCubes.h"
 #include "TacsUtilities.h"
 
-TACSFH5Loader::TACSFH5Loader() {
+/**
+   Read the current zone of an open f5 file
+
+   @param file The file, positioned at the zone to read
+   @param fname The file name, used in the error message
+   @param expected_type The data type that the zone must have
+   @return The zone data, owned by the caller, or NULL if it cannot be read
+*/
+static void *readZone(TACSFH5File *file, const char *fname,
+                      TACSFH5File::FH5DataType expected_type) {
+  const char *zone_name = NULL;
+  TACSFH5File::FH5DataType dtype;
+  file->getZoneInfo(&zone_name, NULL, &dtype, NULL, NULL);
+  if (dtype != expected_type) {
+    fprintf(stderr, "TACSFH5Loader: Error, wrong type for the %s zone of %s\n",
+            zone_name, fname);
+    return NULL;
+  }
+
+  void *data = NULL;
+  if (!file->getZoneData(&zone_name, NULL, NULL, NULL, NULL, &data)) {
+    fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
+            zone_name, fname);
+    return NULL;
+  }
+  return data;
+}
+
+/**
+   Check that ptr can be used to index the connectivity
+
+   @param num_elements The number of elements
+   @param ltypes The layout type of each element
+   @param ptr The offset of each element into the connectivity
+   @param conn_size The length of the connectivity
+   @return A description of the first problem, or NULL if there is none
+*/
+static const char *findPtrError(int num_elements, const int *ltypes,
+                                const int *ptr, int conn_size) {
+  if (ptr[0] != 0 || ptr[num_elements] != conn_size) {
+    return "ptr does not span the connectivity";
+  }
+  for (int i = 0; i < num_elements; i++) {
+    if (ptr[i + 1] < ptr[i]) {
+      return "ptr decreases";
+    }
+    // This is -1 for layouts with no fixed number of nodes, such as RBEs
+    int min_nodes = TacsGetNumVisNodes(static_cast<ElementLayout>(ltypes[i]));
+    if (ptr[i + 1] - ptr[i] < min_nodes) {
+      return "an element has too few nodes for its type";
+    }
+  }
+  return NULL;
+}
+
+/**
+   Check that the node numbers can be used to index the nodal data
+
+   @param conn The connectivity
+   @param conn_size The length of the connectivity
+   @param num_nodes The number of rows of nodal data, or -1 if there is none
+   @return A description of the first problem, or NULL if there is none
+*/
+static const char *findNodeError(const int *conn, int conn_size,
+                                 int num_nodes) {
+  for (int i = 0; i < conn_size; i++) {
+    if (conn[i] < 0 || (num_nodes >= 0 && conn[i] >= num_nodes)) {
+      return "a node number is out of range";
+    }
+  }
+  return NULL;
+}
+
+/**
+   Check that there is one name for every column of a results zone
+
+   @param data The zone data, or NULL if the file doesn't have the zone
+   @param names The comma-separated column names
+   @param num_columns The number of columns in the data
+   @return Whether the number of names is wrong
+*/
+static bool isNameCountWrong(const float *data, const char *names,
+                             int num_columns) {
+  if (data == NULL) {
+    return false;
+  }
+  int num_names = 0;
+  if (names[0] != '\0') {
+    num_names = 1;
+    for (int i = 0; names[i] != '\0'; i++) {
+      if (names[i] == ',') {
+        num_names++;
+      }
+    }
+  }
+  return num_names != num_columns;
+}
+
+TACSFH5Loader::TACSFH5Loader() { initData(); }
+
+TACSFH5Loader::~TACSFH5Loader() { deleteData(); }
+
+void TACSFH5Loader::initData() {
   data_file = NULL;
 
   comp_nums = NULL;
@@ -41,120 +143,61 @@ TACSFH5Loader::TACSFH5Loader() {
   num_vals_element = -1;
 }
 
-TACSFH5Loader::~TACSFH5Loader() {
-  if (comp_nums) {
-    delete[] comp_nums;
-  }
-  if (ltypes) {
-    delete[] ltypes;
-  }
-  if (ptr) {
-    delete[] ptr;
-  }
-  if (conn) {
-    delete[] conn;
-  }
-  if (continuous_data) {
-    delete[] continuous_data;
-  }
-  if (element_data) {
-    delete[] element_data;
-  }
-  if (data_file) {
+void TACSFH5Loader::deleteData() {
+  delete[] comp_nums;
+  delete[] ltypes;
+  delete[] ptr;
+  delete[] conn;
+  delete[] continuous_data;
+  delete[] element_data;
+  if (data_file != NULL) {
     data_file->decref();
   }
+  initData();
 }
 
 int TACSFH5Loader::loadData(const char *conn_fname, const char *data_fname) {
-  // Load in the data for the connectivity
+  // Returned arrays point into the loaded data, so it can't be replaced
+  if (data_file != NULL) {
+    fprintf(stderr, "TACSFH5Loader: Error, data has already been loaded\n");
+    return 1;
+  }
+
+  int fail = readConnectivity(conn_fname);
+  if (fail == 0) {
+    if (data_fname == NULL) {
+      data_fname = conn_fname;
+    }
+    fail = readResults(data_fname);
+  }
+  if (fail == 0) {
+    fail = checkData();
+  }
+
+  if (fail != 0) {
+    deleteData();
+  }
+  return fail;
+}
+
+int TACSFH5Loader::readConnectivity(const char *fname) {
   TACSFH5File *conn_file = new TACSFH5File(MPI_COMM_SELF);
   conn_file->incref();
 
-  // Open the connectivity file
-  int fail = conn_file->openFile(conn_fname);
-  if (fail) {
-    conn_file->decref();
-    conn_file = NULL;
-    return fail;
-  }
-
+  int fail = conn_file->openFile(fname);
   conn_file->firstZone();
-  int iterate = 1;
+  int iterate = (fail == 0);
   while (iterate) {
-    const char *zone_name, *var_names;
-    TACSFH5File::FH5DataType dtype;
-    int dim1, dim2;
-
-    // Get the name of the zone and its dimensions
-    conn_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
-
-    if (strcmp("components", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      comp_nums = (int *)idata;
-      if (num_elements < 0) {
-        num_elements = dim1;
-      } else if (num_elements != dim1) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        conn_file->decref();
-        return 1;
-      }
-    } else if (strcmp("ltypes", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      ltypes = (int *)idata;
-      if (num_elements < 0) {
-        num_elements = dim1;
-      } else if (num_elements != dim1) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        conn_file->decref();
-        return 1;
-      }
-    } else if (strcmp("ptr", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      ptr = (int *)idata;
-      if (num_elements < 0) {
-        num_elements = dim1 - 1;
-      } else if (num_elements != dim1 - 1) {
-        fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
-        conn_file->decref();
-        return 1;
-      }
-    } else if (strcmp("connectivity", zone_name) == 0) {
-      void *idata = NULL;
-      if (!conn_file->getZoneData(NULL, NULL, NULL, NULL, NULL, &idata)) {
-        fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                zone_name, conn_fname);
-        conn_file->decref();
-        return 1;
-      }
-      conn = (int *)idata;
-      conn_size = dim1;
-    }
-
-    if (!conn_file->nextZone()) {
-      iterate = 0;
-    }
+    fail = readConnectivityZone(conn_file, fname);
+    iterate = (fail == 0) && conn_file->nextZone();
   }
 
   conn_file->close();
   conn_file->decref();
+
+  if (fail != 0) {
+    return fail;
+  }
 
   // Without the four connectivity zones nothing else can be interpreted
   if (num_elements < 0 || conn_size < 0 || !comp_nums || !ltypes || !ptr ||
@@ -162,66 +205,135 @@ int TACSFH5Loader::loadData(const char *conn_fname, const char *data_fname) {
     fprintf(stderr,
             "TACSFH5Loader: Error, %s has no element connectivity; write the "
             "file with TACS_OUTPUT_CONNECTIVITY\n",
-            conn_fname);
+            fname);
     return 1;
   }
 
-  {
-    if (!data_fname) {
-      data_fname = conn_fname;
-    }
+  return 0;
+}
 
-    // Load in the data for the connectivity
-    data_file = new TACSFH5File(MPI_COMM_SELF);
-    data_file->incref();
+int TACSFH5Loader::readConnectivityZone(TACSFH5File *file, const char *fname) {
+  const char *zone_name, *var_names;
+  TACSFH5File::FH5DataType dtype;
+  int dim1, dim2;
 
-    // Open the connectivity file
-    fail = data_file->openFile(data_fname);
-    if (fail) {
-      data_file->decref();
-      data_file = NULL;
-      return fail;
-    }
+  // Get the name of the zone and its dimensions
+  file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
 
-    iterate = 1;
-    while (iterate) {
-      const char *zone_name, *var_names;
-      TACSFH5File::FH5DataType dtype;
-      int dim1, dim2;
-
-      // Get the name of the zone and its dimensions
-      data_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
-
-      if (strncmp("continuous data", zone_name, 15) == 0) {
-        void *fdata = NULL;
-        if (!data_file->getZoneData(&continuous_zone, &continuous_vars, NULL,
-                                    NULL, NULL, &fdata)) {
-          fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                  zone_name, data_fname);
-          return 1;
-        }
-        num_nodes_continuous = dim1;
-        num_vals_continuous = dim2;
-        continuous_data = (float *)fdata;
-      } else if (strncmp("element data", zone_name, 12) == 0) {
-        void *fdata = NULL;
-        if (!data_file->getZoneData(&element_zone, &element_vars, NULL, NULL,
-                                    NULL, &fdata)) {
-          fprintf(stderr, "TACSFH5Loader: Error reading the %s zone of %s\n",
-                  zone_name, data_fname);
-          return 1;
-        }
-        num_nodes_element = dim1;
-        num_vals_element = dim2;
-        element_data = (float *)fdata;
-      }
-
-      if (!data_file->nextZone()) {
-        iterate = 0;
-      }
-    }
+  int **zone_array = findZoneArray(zone_name);
+  if (zone_array == NULL) {
+    return 0;
   }
 
+  // ptr needs a row, or the negative count would look like "not set yet"
+  int zone_elements = (zone_array == &ptr) ? dim1 - 1 : dim1;
+  if (dim2 != 1 || zone_elements < 0) {
+    fprintf(stderr,
+            "TACSFH5Loader: Error, the %s zone of %s has the wrong shape\n",
+            zone_name, fname);
+    return 1;
+  }
+  void *idata = readZone(file, fname, TACSFH5File::FH5_INT);
+  if (idata == NULL) {
+    return 1;
+  }
+  *zone_array = (int *)idata;
+
+  // The connectivity zone is sized by the node count, not the elements
+  if (zone_array == &conn) {
+    conn_size = dim1;
+  } else if (num_elements < 0) {
+    num_elements = zone_elements;
+  } else if (num_elements != zone_elements) {
+    fprintf(stderr, "TACSFH5Loader: Number of elements is inconsistent\n");
+    return 1;
+  }
+  return 0;
+}
+
+int **TACSFH5Loader::findZoneArray(const char *zone_name) {
+  if (strcmp("components", zone_name) == 0) {
+    return &comp_nums;
+  } else if (strcmp("ltypes", zone_name) == 0) {
+    return &ltypes;
+  } else if (strcmp("ptr", zone_name) == 0) {
+    return &ptr;
+  } else if (strcmp("connectivity", zone_name) == 0) {
+    return &conn;
+  }
+  return NULL;
+}
+
+int TACSFH5Loader::readResults(const char *fname) {
+  data_file = new TACSFH5File(MPI_COMM_SELF);
+  data_file->incref();
+
+  int fail = data_file->openFile(fname);
+  if (fail != 0) {
+    data_file->decref();
+    data_file = NULL;
+    return fail;
+  }
+
+  int iterate = 1;
+  while (iterate) {
+    const char *zone_name, *var_names;
+    TACSFH5File::FH5DataType dtype;
+    int dim1, dim2;
+
+    // Get the name of the zone and its dimensions
+    data_file->getZoneInfo(&zone_name, &var_names, &dtype, &dim1, &dim2);
+
+    if (strncmp("continuous data", zone_name, 15) == 0) {
+      void *fdata = readZone(data_file, fname, TACSFH5File::FH5_FLOAT);
+      if (fdata == NULL) {
+        return 1;
+      }
+      continuous_zone = zone_name;
+      // TACSToFH5 starts the names with a comma if the first variable is
+      // unnamed
+      continuous_vars = (var_names[0] == ',') ? var_names + 1 : var_names;
+      num_nodes_continuous = dim1;
+      num_vals_continuous = dim2;
+      continuous_data = (float *)fdata;
+    } else if (strncmp("element data", zone_name, 12) == 0) {
+      void *fdata = readZone(data_file, fname, TACSFH5File::FH5_FLOAT);
+      if (fdata == NULL) {
+        return 1;
+      }
+      element_zone = zone_name;
+      element_vars = var_names;
+      num_nodes_element = dim1;
+      num_vals_element = dim2;
+      element_data = (float *)fdata;
+    }
+
+    iterate = data_file->nextZone();
+  }
+
+  return 0;
+}
+
+int TACSFH5Loader::checkData() {
+  // The post-processing methods use these values as array indices
+  const char *error = findPtrError(num_elements, ltypes, ptr, conn_size);
+  if (error == NULL) {
+    error = findNodeError(conn, conn_size, num_nodes_continuous);
+  }
+  if (error == NULL && element_data != NULL && num_nodes_element != conn_size) {
+    error = "the element data and connectivity sizes differ";
+  }
+  if (error == NULL &&
+      (isNameCountWrong(continuous_data, continuous_vars,
+                        num_vals_continuous) ||
+       isNameCountWrong(element_data, element_vars, num_vals_element))) {
+    error = "the number of variable names and columns differ";
+  }
+
+  if (error != NULL) {
+    fprintf(stderr, "TACSFH5Loader: Error, %s\n", error);
+    return 1;
+  }
   return 0;
 }
 

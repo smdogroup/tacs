@@ -248,14 +248,17 @@ class ProblemTest(PyTACSTestCase.PyTACSTest):
                 continue
 
             prob.loadScale = 0.0
+            prob.updateJacobian()
             mat = prob.getJacobian()
             kFull = np.copy(mat[0].toarray())
 
             prob.setLoadScale(1.0)
+            prob.updateJacobian()
             mat = prob.getJacobian()
             kZero = np.copy(mat[0].toarray())
 
             prob.setLoadScale(0.5)
+            prob.updateJacobian()
             mat = prob.getJacobian()
             kHalf = np.copy(mat[0].toarray())
 

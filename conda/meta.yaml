@@ -76,6 +76,7 @@ requirements:
 test:
   requires:
     - testflo
+    - hypothesis
 
   source_files:
     - tests

@@ -717,9 +717,9 @@ int TACSMeshLoader::scanBDFFile(const char *file_name) {
             // Find the number of entries in the element
             int elem_num, component_num, num_conn;
             buffer_temp_loc = buffer_loc;
-            int fail = parse_element_field(&buffer_temp_loc, buffer, buffer_len,
-                                           entry_width, max_num_conn, &elem_num,
-                                           &component_num, NULL, &num_conn);
+            fail = parse_element_field(&buffer_temp_loc, buffer, buffer_len,
+                                       entry_width, max_num_conn, &elem_num,
+                                       &component_num, NULL, &num_conn);
             if (fail) {
               break;
             }
@@ -1225,7 +1225,7 @@ void TACSMeshLoader::addAuxElement(TACSAuxElements *aux, int component_num,
   a newly allocated array.
 */
 void TACSMeshLoader::getAssemblerNodeNums(TACSAssembler *assembler,
-                                          int num_nodes, int *node_nums,
+                                          int num_orig_nodes, int *node_nums,
                                           int *num_new_nodes, int **new_nodes) {
   *num_new_nodes = 0;
   *new_nodes = NULL;
@@ -1237,7 +1237,9 @@ void TACSMeshLoader::getAssemblerNodeNums(TACSAssembler *assembler,
     int index = 0;
     if (rank == 0) {
       // Convert from the BDF order, to the local TACSMeshLoader order
-      for (int k = 0; k < num_nodes; k++) {
+      // Search the full list of nodes in the file (num_nodes is the member
+      // holding the number of nodes in the mesh)
+      for (int k = 0; k < num_orig_nodes; k++) {
         int node_num = node_nums[k] - 1;
         int node = find_index_arg_sorted(node_num, num_nodes, file_node_nums,
                                          node_arg_sort_list);

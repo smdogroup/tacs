@@ -322,12 +322,17 @@ class NewtonSolver(BaseSolver):
                 prevResNorm = resNorm
             resNorm = self.resVec.norm()
             uNorm = self.stateVec.norm()
+            # With a zero reference norm (e.g. a problem with no loads) the relative criterion is meaningless, so
+            # report an infinite relative norm and rely on the absolute tolerance
+            if np.real(self.refNorm) > 0.0:
+                relResNorm = resNorm / self.refNorm
+            else:
+                relResNorm = np.inf
 
             # Test convergence
             if not FORCE_FIRST_ITER or iteration > 0:
                 self._hasConverged = (
-                    np.real(resNorm) / np.real(self.refNorm) < REL_TOL
-                    or np.real(resNorm) < ABS_TOL
+                    np.real(relResNorm) < REL_TOL or np.real(resNorm) < ABS_TOL
                 )
                 self._fatalFailure = np.real(resNorm) >= MAX_RES or np.isnan(resNorm)
                 if self._hasConverged:
@@ -338,7 +343,7 @@ class NewtonSolver(BaseSolver):
             # Write data to history
             monitorVars = {
                 "Res norm": resNorm,
-                "Rel res norm": resNorm / self.refNorm,
+                "Rel res norm": relResNorm,
                 "U norm": uNorm,
                 "Flags": flags,
             }

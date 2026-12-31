@@ -15,7 +15,7 @@ import time
 import numpy as np
 
 import tacs.TACS
-from tacs.problems.base import TACSProblem
+from tacs.problems.base import TACSProblem, updates_assembler_vars
 
 
 class ModalProblem(TACSProblem):
@@ -250,6 +250,7 @@ class ModalProblem(TACSProblem):
         """
         self._TACSWarning("addFunction method not supported for this class.")
 
+    @updates_assembler_vars
     def evalFunctions(self, funcs, evalFuncs=None, ignoreMissing=False):
         """
         Evaluate eigenvalues for problem. The functions corresponding to
@@ -275,9 +276,6 @@ class ModalProblem(TACSProblem):
         >>> # Result will look like (if ModalProblem has name of 'c1'):
         >>> # {'c1_eigsm.0':12354.10}
         """
-        # Make sure assembler variables are up to date
-        self._updateAssemblerVars()
-
         # Check if user specified which eigvals to output
         # Otherwise, output them all
         if evalFuncs is None:
@@ -303,6 +301,7 @@ class ModalProblem(TACSProblem):
             key = f"{self.name}_{funcName}"
             funcs[key], _ = self.getVariables(mode_i)
 
+    @updates_assembler_vars
     def evalFunctionsSens(
         self, funcsSens, evalFuncs=None, includeDVSens=True, includeXptSens=True
     ):
@@ -332,9 +331,6 @@ class ModalProblem(TACSProblem):
         >>> # Result will look like (if ModalProblem has name of 'c1'):
         >>> # {'c1_eigsm.0':{'struct':[1.234, ..., 7.89], 'Xpts':[3.14, ..., 1.59]}}
         """
-        # Make sure assembler variables are up to date
-        self._updateAssemblerVars()
-
         # Check if user specified which eigvals to output
         # Otherwise, output them all
         if evalFuncs is None:
@@ -383,6 +379,7 @@ class ModalProblem(TACSProblem):
         tacs.elements.RBE2.setScalingParameters(c1, c2)
         tacs.elements.RBE3.setScalingParameters(c1, c2)
 
+    @updates_assembler_vars
     def solve(self):
         """
         Solve the eigenvalue problem.
@@ -392,9 +389,6 @@ class ModalProblem(TACSProblem):
         self.callCounter += 1
 
         setupProblemTime = time.time()
-
-        # Set problem vars to assembler
-        self._updateAssemblerVars()
 
         initSolveTime = time.time()
 
@@ -461,6 +455,7 @@ class ModalProblem(TACSProblem):
             self.copyFromTACSVec(eigVector, states)
         return eigVal, eigVector.getArray()
 
+    @updates_assembler_vars
     def writeSolution(self, outputDir=None, baseName=None, number=None, indices=None):
         """
         This is a generic shell function that writes the output
@@ -485,9 +480,6 @@ class ModalProblem(TACSProblem):
             If None, returns a solution for all modes.
             Defaults to None.
         """
-        # Make sure assembler variables are up-to-date
-        self._updateAssemblerVars()
-
         # Check input
         if outputDir is None:
             outputDir = self.getOption("outputDir")

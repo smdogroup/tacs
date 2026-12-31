@@ -76,6 +76,9 @@ TACSGPBladeStiffenedShellConstitutive::TACSGPBladeStiffenedShellConstitutive(
   }
 
   // allocate Xtest temporary vectors for each GP
+  XtestAxial = XtestAxialSens = nullptr;
+  XtestShear = XtestShearSens = nullptr;
+  XtestCrippling = XtestCripplingSens = nullptr;
   if (this->getAxialGP()) {
     XtestAxial = new TacsScalar[this->getAxialGP()->getNparam()];
     XtestAxialSens = new TacsScalar[this->getAxialGP()->getNparam()];
@@ -101,33 +104,26 @@ TACSGPBladeStiffenedShellConstitutive::
   // Don't call the base class destructor C++ does that automatically (and will
   // seg fault if you call it here.)
 
+  // Free the Xtest arrays before releasing panelGPs: the arrays are
+  // nullptr for any GP that was not provided, so delete[] is always safe
+  delete[] XtestAxial;
+  XtestAxial = nullptr;
+  delete[] XtestAxialSens;
+  XtestAxialSens = nullptr;
+
+  delete[] XtestShear;
+  XtestShear = nullptr;
+  delete[] XtestShearSens;
+  XtestShearSens = nullptr;
+
+  delete[] XtestCrippling;
+  XtestCrippling = nullptr;
+  delete[] XtestCripplingSens;
+  XtestCripplingSens = nullptr;
+
   if (this->panelGPs) {
     this->panelGPs->decref();
     this->panelGPs = nullptr;
-  }
-
-  if (this->getAxialGP()) {
-    delete[] XtestAxial;
-    XtestAxial = nullptr;
-
-    delete[] XtestAxialSens;
-    XtestAxialSens = nullptr;
-  }
-
-  if (this->getShearGP()) {
-    delete[] XtestShear;
-    XtestShear = nullptr;
-
-    delete[] XtestShearSens;
-    XtestShearSens = nullptr;
-  }
-
-  if (this->getCripplingGP()) {
-    delete[] XtestCrippling;
-    XtestCrippling = nullptr;
-
-    delete[] XtestCripplingSens;
-    XtestCripplingSens = nullptr;
   }
 }
 
