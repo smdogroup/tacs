@@ -79,7 +79,12 @@ class ProblemTest(PyTACSTestCase.PyTACSTest):
         # Set up constitutive objects and elements
         fea_assembler.initialize(elem_call_back)
 
-        modal_options = {"subSpaceSize": 20}
+        # Converge tightly enough for the eigenvector-based sensitivities to match complex step
+        modal_options = {
+            "subSpaceSize": 20,
+            "L2Convergence": 1e-14,
+            "L2ConvergenceRel": 1e-14,
+        }
         modal_prob = fea_assembler.createModalProblem(
             "modal", 1.0e6, 10, options=modal_options
         )
