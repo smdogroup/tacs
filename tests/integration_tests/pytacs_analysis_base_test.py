@@ -1,3 +1,4 @@
+import glob
 import os
 import tempfile
 import unittest
@@ -323,7 +324,8 @@ class PyTACSTestCase:
 
         def test_write_solution(self):
             """
-            Test f5 solution writing procedure
+            Test f5 solution writing procedure, and that the file written last for
+            each problem reads back as the state of the assembler
             """
             # Create temporary directory to write f5 file to (only on root)
             tmp_dir = None
@@ -341,6 +343,11 @@ class PyTACSTestCase:
                     prob.solve()
                     # Write solution
                     prob.writeSolution(outputDir=tmp_dir_name)
+                    # The assembler still holds the last time step or mode written
+                    with self.subTest(problem=prob.name):
+                        self.check_last_f5_file(
+                            os.path.join(tmp_dir_name, f"{prob.name}_000*.f5")
+                        )
 
                 if isinstance(prob, problems.StaticProblem):
                     prob.writeSolutionHistory(outputDir=tmp_dir_name)
@@ -380,6 +387,52 @@ class PyTACSTestCase:
 
                 # delete all files in temp dir
                 tmp_dir.cleanup()
+
+        def check_last_f5_file(self, pattern):
+            """
+            Check that the last f5 file matching a pattern holds the component,
+            nodes and variables of every element in the assembler
+            """
+            assembler = self.fea_assembler.assembler
+            local_elems = []
+            for ii, elem in enumerate(assembler.getElements()):
+                _, xpts, states, _, _ = assembler.getElementData(ii)
+                local_elems.append(
+                    (
+                        elem.getComponentNum(),
+                        xpts.real.reshape(-1, 3),
+                        states.real.reshape(-1, assembler.getVarsPerNode()),
+                    )
+                )
+            # The file lists the elements of each proc in turn
+            gathered = self.comm.gather(local_elems, root=0)
+            if self.comm.rank != 0:
+                return
+            elem_comps, elem_xpts, elem_states = zip(
+                *(elem for proc_elems in gathered for elem in proc_elems), strict=True
+            )
+
+            loader = TACS.FH5Loader()
+            loader.loadData(sorted(glob.glob(pattern))[-1])
+
+            comp_names = self.fea_assembler.fam
+            self.assertEqual(
+                [loader.getComponentName(ii) for ii in range(len(comp_names))],
+                list(comp_names),
+            )
+
+            comps, _, ptr, conn = loader.getConnectivity()
+            np.testing.assert_array_equal(comps, elem_comps)
+            np.testing.assert_array_equal(np.diff(ptr), [len(x) for x in elem_xpts])
+
+            # The file stores single precision
+            _, node_data = loader.getContinuousData()
+            expected = np.hstack(
+                [np.concatenate(elem_xpts), np.concatenate(elem_states)]
+            )
+            np.testing.assert_allclose(
+                node_data[conn, : expected.shape[1]], expected, rtol=1e-6, atol=1e-30
+            )
 
         def run_solve(self, dv=None, xpts=None):
             """

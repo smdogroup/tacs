@@ -64,6 +64,28 @@ class TACSFH5Loader : public TACSObject {
                                  int **_verts);
 
  private:
+  // Read the four connectivity zones; returns nonzero on failure
+  int readConnectivity(const char *fname);
+
+  // Read the current zone if it is a connectivity zone; returns nonzero on
+  // failure
+  int readConnectivityZone(TACSFH5File *file, const char *fname);
+
+  // Get the member that stores a connectivity zone, or NULL for any other zone
+  int **findZoneArray(const char *zone_name);
+
+  // Open data_file and read the results zones; returns nonzero on failure
+  int readResults(const char *fname);
+
+  // Check the zones against each other; returns nonzero on failure
+  int checkData();
+
+  // Set every member to its "nothing loaded" value, without freeing anything
+  void initData();
+
+  // Free the loaded data and return to the "nothing loaded" state
+  void deleteData();
+
   void computeNodeToElement(ElementLayout layout, const int *mask,
                             int num_sub_indices, const int *sub_indices,
                             int **_node_to_element_ptr, int **_node_to_element);

@@ -94,6 +94,11 @@ OUTPUT_LOADS = TACS_OUTPUT_LOADS
 OUTPUT_COORDINATE_FRAME = TACS_OUTPUT_COORDINATE_FRAME
 OUTPUT_REACTIONS = TACS_OUTPUT_REACTIONS
 
+# Data types of the zones in an f5 file
+FH5_INT = TACS_FH5_INT
+FH5_DOUBLE = TACS_FH5_DOUBLE
+FH5_FLOAT = TACS_FH5_FLOAT
+
 LAYOUT_NONE = TACS_LAYOUT_NONE
 POINT_ELEMENT = TACS_POINT_ELEMENT
 LINE_ELEMENT = TACS_LINE_ELEMENT
@@ -2765,6 +2770,12 @@ cdef class ToFH5:
         cdef char *filename = convert_to_chars(fname)
         self.ptr.writeToFile(filename)
 
+cdef list _split_names(const char *names):
+    """Split a comma-separated list of variable names, which is NULL if the data wasn't loaded"""
+    if names == NULL:
+        return []
+    return convert_bytes_to_str(names).split(',')
+
 cdef class FH5Loader:
     cdef TACSFH5Loader *ptr
     def __cinit__(self):
@@ -2779,13 +2790,29 @@ cdef class FH5Loader:
         """
         loadData(self, fname, datafile=None)
 
-        Load the data from a file
+        Load the data from a file. A loader can only load successfully once
         """
-        cdef char *filename = convert_to_chars(fname)
+        cdef int num_elems
+        self.ptr.getConnectivity(&num_elems, NULL, NULL, NULL, NULL)
+        if num_elems >= 0:
+            raise RuntimeError("FH5Loader: data is already loaded; create a new FH5Loader to load another file")
+
+        # The bytes objects must outlive the call, since the char pointers point into them
+        cdef bytes conn_bytes = fname.encode("utf8") if isinstance(fname, str) else fname
+        cdef bytes data_bytes
+        cdef char *filename = conn_bytes
         cdef char *dataname = NULL
         if datafile is not None:
-            dataname = convert_to_chars(datafile)
-        self.ptr.loadData(filename, dataname)
+            data_bytes = datafile.encode("utf8") if isinstance(datafile, str) else datafile
+            dataname = data_bytes
+        fail = self.ptr.loadData(filename, dataname)
+        if fail:
+            files = f"'{fname}'" if datafile is None else f"'{fname}' and '{datafile}'"
+            raise ValueError(
+                f"FH5Loader: could not load {files}: a file is missing, "
+                "truncated, not a TACS f5 file or has no element connectivity, "
+                "its zones contradict each other or the two files are from different meshes"
+            )
         return
 
     def getNumComponents(self):
@@ -2802,9 +2829,10 @@ cdef class FH5Loader:
 
         Return the name of the specified component
         """
-        cdef bytes py_string
-        py_string = self.ptr.getComponentName(num)
-        return convert_bytes_to_str(py_string)
+        cdef const char *name = self.ptr.getComponentName(num)
+        if name == NULL:
+            raise ValueError(f"FH5Loader: there is no component {num}")
+        return convert_bytes_to_str(name)
 
     def getConnectivity(self):
         """
@@ -2818,6 +2846,8 @@ cdef class FH5Loader:
         cdef int *_ptr
         cdef int *_conn
         self.ptr.getConnectivity(&num_elems, &_comps, &_ltypes, &_ptr, &_conn)
+        if num_elems < 0 or _ptr == NULL or _conn == NULL:
+            raise ValueError("FH5Loader: no connectivity loaded; call loadData first")
 
         cdef np.ndarray ptr = np.zeros(num_elems+1, dtype=np.intc)
         cdef np.ndarray conn = np.zeros(_ptr[num_elems], dtype=np.intc)
@@ -2848,6 +2878,8 @@ cdef class FH5Loader:
         cdef float *data = NULL
 
         self.ptr.getContinuousData(NULL, &_var_names, &dim1, &dim2, &data)
+        if data == NULL:
+            raise ValueError("FH5Loader: the file contains no continuous data")
         var_names = _var_names
 
         fdata = inplace_array_2d(np.NPY_FLOAT, dim1, dim2, <void*>data,
@@ -2869,6 +2901,8 @@ cdef class FH5Loader:
         cdef float *data = NULL
 
         self.ptr.getElementData(NULL, &_var_names, &dim1, &dim2, &data)
+        if data == NULL:
+            raise ValueError("FH5Loader: the file contains no element data")
         var_names = _var_names
 
         fdata = inplace_array_2d(np.NPY_FLOAT, dim1, dim2, <void*>data,
@@ -2886,18 +2920,20 @@ cdef class FH5Loader:
         """
         cdef int index = -1
         cdef const char* _var_names = NULL
-        cdef bytes var_names
         cdef int num_nodes
         cdef np.ndarray data
 
         # Get the dimension of the continuous data
         self.ptr.getContinuousData(NULL, NULL, &num_nodes, NULL, NULL)
+        if num_nodes < 0:
+            raise ValueError("FH5Loader: the file contains no continuous data")
         data = np.zeros(num_nodes, dtype=np.single)
 
         # Get the index of the values
         self.ptr.getElementData(NULL, &_var_names, NULL, NULL, NULL)
-        var_names = _var_names
-        var_list = convert_bytes_to_str(var_names).split(',')
+        if _var_names == NULL:
+            raise ValueError("FH5Loader: the file contains no element data")
+        var_list = _split_names(_var_names)
         if name in var_list:
             index = var_list.index(name)
         else:
@@ -2906,7 +2942,15 @@ cdef class FH5Loader:
         self.ptr.getElementDataAsContinuous(index, <float*>data.data)
         return data
 
+    cdef _check_coordinates(self):
+        """Raise a ValueError unless the nodal data starts with the node positions"""
+        cdef const char* var_names = NULL
+        self.ptr.getContinuousData(NULL, &var_names, NULL, NULL, NULL)
+        if _split_names(var_names)[:3] != ['X', 'Y', 'Z']:
+            raise ValueError("FH5Loader: the file contains no node coordinates")
+
     def computePlanarMask(self, ElementLayout layout, base, normal):
+        self._check_coordinates()
         cdef float _base[3]
         cdef float _normal[3]
         cdef int num_elements
@@ -2928,7 +2972,6 @@ cdef class FH5Loader:
                          lower=None, upper=None):
         cdef int index = -1
         cdef const char* _var_names = NULL
-        cdef bytes var_names
         cdef int use_continuous_data = 1
         cdef float _lower, _upper
         cdef int num_elements
@@ -2940,26 +2983,23 @@ cdef class FH5Loader:
         if upper is not None:
             _upper = upper
 
-        self.ptr.getConnectivity(&num_elements, NULL, NULL, NULL, NULL)
-        cdef np.ndarray mask = np.zeros(num_elements, dtype=np.intc)
-
         self.ptr.getContinuousData(NULL, &_var_names, NULL, NULL, NULL)
-        var_names = _var_names
-        var_list = convert_bytes_to_str(var_names).split(',')
+        var_list = _split_names(_var_names)
         if name in var_list:
             use_continuous_data = 1
             index = var_list.index(name)
 
         self.ptr.getElementData(NULL, &_var_names, NULL, NULL, NULL)
-        var_names = _var_names
-        var_list = convert_bytes_to_str(var_names).split(',')
+        var_list = _split_names(_var_names)
         if name in var_list:
             use_continuous_data = 0
             index = var_list.index(name)
 
         if index == -1:
-            raise ValueError('%s not in element data list'%(name))
+            raise ValueError('%s not in nodal or element data list'%(name))
 
+        self.ptr.getConnectivity(&num_elements, NULL, NULL, NULL, NULL)
+        cdef np.ndarray mask = np.zeros(num_elements, dtype=np.intc)
         self.ptr.computeValueMask(layout, use_continuous_data, index,
                                   _lower, _upper, <int*>mask.data)
         return mask
@@ -2968,7 +3008,6 @@ cdef class FH5Loader:
                        np.ndarray[int, ndim=1, mode='c'] mask=None):
         cdef int index = -1
         cdef const char* _var_names = NULL
-        cdef bytes var_names
         cdef int *mask_data = NULL
         cdef float *data = NULL
         cdef int ntris = 0
@@ -2976,9 +3015,9 @@ cdef class FH5Loader:
         cdef np.ndarray cdata
         cdef np.ndarray tris
 
+        self._check_coordinates()
         self.ptr.getContinuousData(NULL, &_var_names, NULL, NULL, NULL)
-        var_names = _var_names
-        var_list = convert_bytes_to_str(var_names).split(',')
+        var_list = _split_names(_var_names)
         if name in var_list:
             index = var_list.index(name)
 
@@ -3003,7 +3042,6 @@ cdef class FH5Loader:
                                   np.ndarray[int, ndim=1, mode='c'] mask=None):
         cdef int index = -1
         cdef const char* _var_names = NULL
-        cdef bytes var_names
         cdef int *mask_data = NULL
         cdef int ntris = 0
         cdef float *data = NULL
@@ -3022,9 +3060,9 @@ cdef class FH5Loader:
         if mask is not None:
             mask_data = <int*>mask.data
 
+        self._check_coordinates()
         self.ptr.getContinuousData(NULL, &_var_names, NULL, NULL, NULL)
-        var_names = _var_names
-        var_list = convert_bytes_to_str(var_names).split(',')
+        var_list = _split_names(_var_names)
         if name is not None and name in var_list:
             index = var_list.index(name)
 

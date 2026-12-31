@@ -587,6 +587,12 @@ cdef extern from "TACSCreator.h":
         void getAssemblerNodeNums(TACSAssembler*, int, const int*,
                                   int*, int**)
 
+cdef extern from "TACSFH5.h":
+    enum FH5DataType"TACSFH5File::FH5DataType":
+        TACS_FH5_INT"TACSFH5File::FH5_INT"
+        TACS_FH5_DOUBLE"TACSFH5File::FH5_DOUBLE"
+        TACS_FH5_FLOAT"TACSFH5File::FH5_FLOAT"
+
 cdef extern from "TACSToFH5.h":
     cdef cppclass TACSToFH5(TACSObject):
         TACSToFH5(TACSAssembler *_tacs, ElementType _elem_type, int _out_type)
