@@ -1091,6 +1091,11 @@ class StaticProblem(TACSProblem):
 
         self.nonlinearSolver.resFunc = resFunc
         self.nonlinearSolver.setRefNorm(self.initNorm)
+
+        # Starting norm for this computation, evaluated before the solver changes the state or load scale
+        self.getResidual(self.res, Fext=Fext)
+        self.startNorm = np.real(self.res.norm())
+
         self.nonlinearSolver.solve(u0=self.u, result=self.u)
 
         # Since the state has changed, the jacobian must be updated before the next primal or adjoint solve, updating
