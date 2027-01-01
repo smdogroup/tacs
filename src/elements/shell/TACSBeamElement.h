@@ -935,10 +935,13 @@ void TACSBeamElement<quadrature, basis, director, model>::addAdjResXptProduct(
   // Derivatives of the adjoint-residual product w.r.t. d1/d2 and d1psi/d2psi
   TacsScalar dd1[dsize], dd1psi[dsize];
   TacsScalar dd2[dsize], dd2psi[dsize];
+  TacsScalar dd1ddot[dsize], dd2ddot[dsize];
   memset(dd1, 0, dsize * sizeof(TacsScalar));
   memset(dd2, 0, dsize * sizeof(TacsScalar));
   memset(dd1psi, 0, dsize * sizeof(TacsScalar));
   memset(dd2psi, 0, dsize * sizeof(TacsScalar));
+  memset(dd1ddot, 0, dsize * sizeof(TacsScalar));
+  memset(dd2ddot, 0, dsize * sizeof(TacsScalar));
 
   // Compute the tying strain values
   TacsScalar ety[basis::NUM_TYING_POINTS], etypsi[basis::NUM_TYING_POINTS];
@@ -1206,8 +1209,8 @@ void TACSBeamElement<quadrature, basis, director, model>::addAdjResXptProduct(
     basis::template addInterpFieldsGradTranspose<3, 3>(pt, d02xipsi.xd, dd2psi);
 
     // Add the contributions from the dynamics
-    basis::template addInterpFieldsTranspose<3, 3>(pt, d01ddot.xd, dd1);
-    basis::template addInterpFieldsTranspose<3, 3>(pt, d02ddot.xd, dd2);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, d01ddot.xd, dd1ddot);
+    basis::template addInterpFieldsTranspose<3, 3>(pt, d02ddot.xd, dd2ddot);
 
     basis::template addInterpFieldsTranspose<3, 3>(pt, d01ddotpsi.xd, dd1psi);
     basis::template addInterpFieldsTranspose<3, 3>(pt, d02ddotpsi.xd, dd2psi);
@@ -1229,6 +1232,12 @@ void TACSBeamElement<quadrature, basis, director, model>::addAdjResXptProduct(
   director::template addDirectorRefNormalSens<vars_per_node, offset,
                                               basis::NUM_NODES>(
       vars, psi, fn2, dd2, dd2psi, dfn2);
+  director::template addDirectorAccelRefNormalSens<vars_per_node, offset,
+                                                   basis::NUM_NODES>(
+      vars, dvars, ddvars, fn1, dd1ddot, dfn1);
+  director::template addDirectorAccelRefNormalSens<vars_per_node, offset,
+                                                   basis::NUM_NODES>(
+      vars, dvars, ddvars, fn2, dd2ddot, dfn2);
 
   // Add the contributions from the node normals
   TacsBeamAddNodeNormalsSens<basis>(Xpts, axis, dfn1, dfn2, dfdXpts);

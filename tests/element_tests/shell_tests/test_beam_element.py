@@ -34,8 +34,10 @@ class ElementTest(unittest.TestCase):
         self.xpts = np.random.rand(3 * max_nodes).astype(self.dtype)
         np.random.seed(30)  # Seed random numbers for deterministic/repeatable tests
         self.vars = np.random.rand(max_vars).astype(self.dtype)
-        self.dvars = self.vars.copy()
-        self.ddvars = self.vars.copy()
+        np.random.seed(31)
+        self.dvars = np.random.rand(max_vars).astype(self.dtype)
+        np.random.seed(32)
+        self.ddvars = np.random.rand(max_vars).astype(self.dtype)
 
         # Create the isotropic material
         rho = 2700.0
@@ -59,7 +61,12 @@ class ElementTest(unittest.TestCase):
         self.transforms = [elements.BeamRefAxisTransform(ref_axis)]
 
         # TACS beam elements of various orders and types
-        self.elements = [elements.Beam2, elements.Beam3]
+        self.elements = [
+            elements.Beam2,
+            elements.Beam3,
+            elements.Beam2ModRot,
+            elements.Beam3ModRot,
+        ]
 
         t = 0.1
         d = 1.0
