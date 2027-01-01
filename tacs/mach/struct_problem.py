@@ -1567,6 +1567,10 @@ class StructProblem(BaseStructProblem):
         This function is ONLY used as a preconditioner to the
         global Aero-Structural system.
 
+        This applies the existing factorization of the stiffness matrix, it does
+        not update it. If you need it to be up to date, call ``updateJacobian`` and
+        ``updatePreconditioner`` on the static problem first.
+
         Parameters
         ----------
         inVec : numpy.ndarray
@@ -1577,27 +1581,17 @@ class StructProblem(BaseStructProblem):
         numpy.ndarray
             Preconditioned output vector.
         """
-        # Place the in_vec into the residual vector
-        res = self.temp0
-        update = self.temp1
-        res.getArray()[:] = inVec
-
-        # Solve
-        self.staticProblem.linearSolver.solve(res, update)
-        outVec = update.getArray()
-
-        # Restore Pointers
-        res.zeroEntries()
-        update.zeroEntries()
-
-        return outVec
+        self.temp0.getArray()[:] = inVec
+        self.staticProblem.PC.applyFactor(self.temp0, self.temp1)
+        return self.temp1.getArray().copy()
 
     def globalAdjointPreCon(self, inVec):
         """
         This function is ONLY used as a preconditioner to the
-        global Aero-Structural adjoint system. For the linear
-        symmetric case this is actually identical to the NKPreCon
-        function above.
+        global Aero-Structural adjoint system. It reuses the
+        factorization of the (untransposed) stiffness matrix, so the
+        constrained degrees of freedom are zeroed before and after
+        applying it.
 
         Parameters
         ----------
@@ -1627,9 +1621,9 @@ class StructProblem(BaseStructProblem):
     def globalDirectPreCon(self, inVec):
         """
         This function is ONLY used as a preconditioner to the
-        global Aero-Structural direct system. For the linear
-        symmetric case this is actually identical to the NKPreCon
-        function above.
+        global Aero-Structural direct system. It is identical to
+        ``globalNKPreCon``, including that it does not update the
+        factorization.
 
         Parameters
         ----------
@@ -1641,7 +1635,7 @@ class StructProblem(BaseStructProblem):
         numpy.ndarray
             Preconditioned output vector.
         """
-        return self.globalAdjointPreCon(inVec)
+        return self.globalNKPreCon(inVec)
 
     def assembleAdjointRHS(self):
         """

@@ -16,6 +16,8 @@ BDF_FILE = os.path.join(BASE_DIR, "./input_files/plate.bdf")
 DOF_PER_NODE = 6
 Z_DISP_DOF = 2
 SHELL_THICKNESS = 0.01
+# Constrained entries are multiplied by large stiffness terms that then cancel, which limits the achievable accuracy
+PRECON_REL_TOL = 1e-6
 
 
 def makeStructProblem(isNonlinear: bool) -> StructProblem:
@@ -64,6 +66,30 @@ class TestStructProblemSolverHooks(unittest.TestCase):
                 initNorm, startNorm, _ = structProb.getResNorms()
                 np.testing.assert_allclose(startNorm, expectedNorm, rtol=1e-10)
                 self.assertFalse(np.isclose(startNorm, initNorm))
+
+    def test_forward_precon(self):
+        """
+        Given an up-to-date factorization of the stiffness matrix,
+        when the NK or direct preconditioner is applied to a random vector that is nonzero on the constrained rows,
+        then multiplying the result by the stiffness matrix recovers the vector.
+        """
+        for isNonlinear in [False, True]:
+            structProb = makeStructProblem(isNonlinear)
+            structProb.solve()
+            structProb.staticProblem.updateJacobian()
+            structProb.staticProblem.updatePreconditioner()
+
+            rng = np.random.default_rng(structProb.comm.rank)
+            vec = rng.standard_normal(structProb.getStates().size).astype(TACS.dtype)
+
+            for preconName in ["globalNKPreCon", "globalDirectPreCon"]:
+                with self.subTest(isNonlinear=isNonlinear, precon=preconName):
+                    preconditioned = getattr(structProb, preconName)(vec)
+                    error = structProb.getdSduVec(preconditioned) - vec
+                    self.assertLess(
+                        computeGlobalNorm(structProb, error),
+                        PRECON_REL_TOL * computeGlobalNorm(structProb, vec),
+                    )
 
 
 if __name__ == "__main__":
